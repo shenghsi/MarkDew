@@ -1382,7 +1382,44 @@ fn reconcile(
     Ok(())
 }
 
+#[cfg(target_os = "linux")]
+fn should_disable_webkit_dmabuf(
+    has_nvidia: bool,
+    disable_env: Option<&std::ffi::OsStr>,
+    force_env: Option<&std::ffi::OsStr>,
+) -> bool {
+    has_nvidia && disable_env.is_none() && force_env.is_none()
+}
+
+#[cfg(target_os = "linux")]
+fn has_nvidia_driver() -> bool {
+    [
+        "/dev/nvidiactl",
+        "/proc/driver/nvidia/version",
+        "/sys/module/nvidia",
+    ]
+    .iter()
+    .any(|path| Path::new(path).exists())
+}
+
+// WebKitGTK's DMA-BUF renderer deadlocks inside NVIDIA's proprietary EGL driver during scrolling
+// (WebKitWebProcess main thread busy-spins in libnvidia-eglcore while ThreadedCompositor blocks
+// on a PI futex in libnvidia-glsi). Disable it before GTK/WebKit initializes unless overridden.
+#[cfg(target_os = "linux")]
+fn configure_linux_webkit_renderer() {
+    if should_disable_webkit_dmabuf(
+        has_nvidia_driver(),
+        std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").as_deref(),
+        std::env::var_os("WEBKIT_FORCE_DMABUF_RENDERER").as_deref(),
+    ) {
+        std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
+    }
+}
+
 fn main() {
+    #[cfg(target_os = "linux")]
+    configure_linux_webkit_renderer();
+
     tauri::Builder::default()
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(updater::Pending::default())
@@ -2354,6 +2391,17 @@ mod tests {
             assert_eq!(guard.files.remove("win-1"), Some("/projects/test/doc.md".into()));
             assert_eq!(guard.files.remove("win-1"), None);
         }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn disables_webkit_dmabuf_on_nvidia_unless_overridden() {
+        use std::ffi::OsStr;
+        assert!(should_disable_webkit_dmabuf(true, None, None));
+        assert!(!should_disable_webkit_dmabuf(false, None, None));
+        assert!(!should_disable_webkit_dmabuf(true, Some(OsStr::new("0")), None));
+        assert!(!should_disable_webkit_dmabuf(true, Some(OsStr::new("1")), None));
+        assert!(!should_disable_webkit_dmabuf(true, None, Some(OsStr::new("1"))));
     }
 }
 
