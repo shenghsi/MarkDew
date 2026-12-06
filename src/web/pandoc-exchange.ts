@@ -1,9 +1,10 @@
 import { getFileName, getParentDir, getSeparator } from './file-sidebar';
 import { embedDiagrams, mermaidBlocks } from './diagram-images';
+import { PANDOC_PATH_KEY } from './pandoc-settings';
 
 // Import and export through Pandoc. The desktop host starts Pandoc (pandoc.rs); this module chooses the
 // files and reports the result.
-export const PANDOC_PATH_KEY = 'markdew.pandoc-path';
+export { PANDOC_PATH_KEY } from './pandoc-settings';
 // pictures: the format can hold a picture, so Mermaid diagrams are drawn and embedded first.
 export interface ExportFormat { id: string; label: string; extension: string; pictures: boolean }
 export const EXPORT_FORMATS: readonly ExportFormat[] = [

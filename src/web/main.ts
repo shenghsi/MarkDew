@@ -1,11 +1,10 @@
-import { diff } from '@codemirror/merge';
 import { compareDiff } from './compare-diff';
 import { mergeFileChange } from './file-merge';
-import { ChangeSet, Compartment, EditorState } from '@codemirror/state';
+import { ChangeSet, Compartment, EditorState, type Text } from '@codemirror/state';
 import { EditorView, keymap, lineNumbers, highlightActiveLine } from '@codemirror/view';
 import { defaultKeymap, history, historyKeymap, undo, redo } from '@codemirror/commands';
 import { markdownKeymap } from '@codemirror/lang-markdown';
-import { documentLanguage } from './document-language';
+import { documentLanguageFor } from './document-language';
 import { ensureSyntaxTree, syntaxHighlighting } from '@codemirror/language';
 import { classHighlighter } from '@lezer/highlight';
 import { invoke, isTauri } from '@tauri-apps/api/core';
@@ -21,13 +20,12 @@ import { format, Format } from './formatting';
 import { insertTable } from './table-insert';
 import { codeBlock } from './code-block-command';
 import { editorMenu } from './editor-menu';
-import { openCompare, type CompareHandle } from './diff-view';
+import type { CompareHandle } from './diff-view';
 import { changeIndicators, setChangeBaseline } from './change-indicators';
-import { openConflict, type DiskSnapshot } from './conflict-view';
+import type { DiskSnapshot } from './conflict-view';
 import { listTab } from './list-indent';
 import { EDITOR_PREFS, EDITOR_PREFS_EVENT, readEditorPref } from './editor-settings';
 import { collapseDataUris } from './data-uri-collapse';
-import { pandocExchange } from './pandoc-exchange';
 import { quickFiles, quickOpen } from './quick-open';
 import { linkControls } from './link-controls';
 import { linkVersion } from './links';
@@ -36,7 +34,7 @@ import { TabHistory, type HistoryPosition, type TabHistoryEntry } from './tab-hi
 import { textDirection } from './text-direction';
 import { webLinkOpener } from './web-links';
 import { themeControls, setTheme, ThemeChoice } from './theme';
-import { RecoveryCapture, RecoveryListing, RecoveryQueue, recoveryPanel } from './recovery';
+import { RecoveryListing, RecoveryQueue, recoveryPanel } from './recovery';
 import { FileWatcher, FileStatus, fileWarning } from './file-watch';
 import { imageDocument, imageBasePath, imagePath, setImagePath } from './images';
 import { footnoteField } from './footnotes';
@@ -337,11 +335,17 @@ function syncChangeBaseline(tab: DocumentTab = active()) {
     .catch(() => {});
 }
 function fileTransition() { fileVersion++; watcher?.invalidate(); showFileWarning?.(); view.dispatch({ effects: setImagePath.of(active().path) }); syncChangeBaseline(active()); }
-const recoveryCapture = (tab: DocumentTab = active()): RecoveryCapture => ({ source: tab === active() ? text() : tabSource(tab), dirty: tabDirty(tab), label: Array.from(tabName(tab)).slice(0, 256).join('') });
 function checkpoint(tab: DocumentTab = active()) {
   if (!isTauri()) return;
   if (tab === active()) tab.state = view.state;
-  tab.recovery?.update(recoveryCapture(tab));
+  const state = tab.state, baseline = tab.baseline, uncertain = tab.uncertain;
+  let body: string | undefined;
+  const sourceOf = () => body ??= savedSource(state.field(sourceField));
+  tab.recovery?.update({
+    get source() { return sourceOf(); },
+    get dirty() { return uncertain || sourceOf() !== baseline; },
+    label: Array.from(tabName(tab)).slice(0, 256).join(''),
+  });
 }
 async function flushRecovery(tab: DocumentTab = active()) {
   if (!isTauri()) return;
@@ -353,7 +357,21 @@ const inputLock = new Compartment();
 const display = new Compartment();
 const sourceDisplay = () => readEditorPref(EDITOR_PREFS.LINE_NUMBERS) ? [lineNumbers()] : [];
 const text = () => savedSource(view.state.field(sourceField));
-const dirty = () => text() !== active().baseline;
+// A clean LF document compares the editor tree to the tree captured when it
+// last matched the baseline, so a keystroke does not flatten the whole file.
+let cleanBaseline = '';
+let cleanDoc: Text | undefined;
+const dirty = () => {
+  const tab = active(), record = view.state.field(sourceField);
+  if (record.doc && !record.hasCR && !record.bom) {
+    if (cleanDoc && cleanBaseline === tab.baseline) return !record.doc.eq(cleanDoc);
+    const same = record.doc.toString() === tab.baseline;
+    if (same) { cleanBaseline = tab.baseline; cleanDoc = record.doc; }
+    else cleanDoc = undefined;
+    return !same;
+  }
+  return text() !== tab.baseline;
+};
 let sidebar: ReturnType<typeof fileSidebar> | undefined;
 const report = () => { active().state = view.state; status.textContent = `${tabName(active())}${dirty() ? ' • Unsaved' : ''}${active().uncertain ? ' • Check Save' : ''}`;
   documentCount.update(view.state.doc);
@@ -396,7 +414,7 @@ const formattingKeys = [
 ];
 const state = (source: string, tab?: Pick<DocumentTab, 'id' | 'path' | 'sourceMode'> & Partial<Pick<DocumentTab, 'baseline' | 'placeholder'>>): EditorState => EditorState.create({ doc: normalize(fromSource(source).raw), extensions: [
   sourceExtensions(fromSource(source)), changeIndicators(tab ? (tab.path || !tab.placeholder ? (tab.baseline ?? source) : null) : source), history(), textDirection, linkVersion, footnoteField, imageBasePath.of(tab?.path || ''), imageDocument.of(tab?.id ?? 0), imagePath, highlightActiveLine(), inputLock.of(lockActive || readMode ? [EditorState.readOnly.of(true), EditorView.editable.of(false)] : []),
-  documentLanguage(), syntaxHighlighting(classHighlighter), EditorView.lineWrapping,
+  documentLanguageFor(source), syntaxHighlighting(classHighlighter), EditorView.lineWrapping,
   EditorView.contentAttributes.of({ 'aria-label': 'Markdown document', 'aria-describedby': 'document-title' }),
   EditorView.editorAttributes.of(v => ({ class: v.state.field(editorActiveField, false) ? 'editor-active' : '' })),
   imagePaste(notify, () => busy ? 'Wait for the file command, then paste the image.' : composing() ? 'Finish text input, then paste the image.' : null, pastedImages.capture,
@@ -1328,6 +1346,7 @@ async function compareActive() {
   if (!info.tracked) { status.textContent = t('compare.no_git'); return; }
   const lf = (text: string) => text.replace(/\r\n?/g, '\n');
   const entry = { id: --compareSeq, file: tab, name: getFileName(path), path } as CompareTab;
+  const { openCompare } = await import('./diff-view');
   entry.handle = openCompare({
     fileName: entry.name,
     // A hidden file tab keeps its text in its saved state, not in the editor.
@@ -1594,18 +1613,21 @@ if (isTauri()) {
 document.querySelector('#undo')!.addEventListener('click', () => { tableHistoryCommand(view, undo); });
 document.querySelector('#redo')!.addEventListener('click', () => { tableHistoryCommand(view, redo); });
 if (isTauri()) {
-  const exchange = pandocExchange({
+  let exchangePromise: Promise<ReturnType<typeof import('./pandoc-exchange').pandocExchange>> | undefined;
+  const exchange = () => exchangePromise ??= import('./pandoc-exchange').then(({ pandocExchange }) => pandocExchange({
     document: () => ({ id: active().id, path: active().path, name: tabName(active()), markdown: text() }),
     invoke, save, open, notify, openFile: path => handleOpenFile(path), startFolder,
-  });
+  }));
   const menuDispatch = (command: string): boolean => {
-    if (command === 'import') { void operation(() => exchange.importFile(), true); return true; }
+    if (command === 'import') { void operation(async () => (await exchange()).importFile(), true); return true; }
     if (command === 'export-pdf' || command === 'export-png') { openPrintView(command === 'export-pdf' ? 'pdf' : 'png'); return true; }
     if (command === 'export-settings') { showSettingsDialog({ onMeasure: () => view.requestMeasure(), category: 'export' }); return true; }
     if (command === 'export-previous' || command === 'export-overwrite') {
-      void operation(() => exchange.exportPrevious(command === 'export-overwrite'), true); return true;
+      void operation(async () => (await exchange()).exportPrevious(command === 'export-overwrite'), true); return true;
     }
-    if (command.startsWith('export-')) { void operation(() => exchange.exportAs(command.slice('export-'.length)), true); return true; }
+    if (command.startsWith('export-')) {
+      void operation(async () => (await exchange()).exportAs(command.slice('export-'.length)), true); return true;
+    }
     if (['bold', 'italic', 'strike', 'code', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'paragraph'].includes(command)) {
       applyFormat(command as Format);
       view.focus();
@@ -1909,6 +1931,7 @@ async function reviewFileConflict() {
   if (known) { showCompare(known.id); return; }
   const disk = await conflictSnapshot(tab, path);
   const entry = { id: --compareSeq, file: tab, name: getFileName(path), path, conflict: true } as CompareTab;
+  const { openConflict } = await import('./conflict-view');
   entry.handle = openConflict({
     fileName: entry.name, current: () => tab === active() ? text() : tabSource(tab), disk,
     readDisk: () => conflictSnapshot(tab, path),

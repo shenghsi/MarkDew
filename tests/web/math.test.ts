@@ -11,10 +11,12 @@ it('uses Markdown math ranges with UTF-16 offsets and excludes code and escaped 
   expect(ranges[1].formula).toBe('\\frac{a}{b}'); expect(ranges[1].block).toBe(true);
   expect(mathRanges('```latex\n$x$\n```')).toEqual([]);
 });
-it('renders MathJax SVG with bundled glyphs, fractions, integrals and AMS matrices', () => {
-  const svg = renderMath('\\int_0^1 x^2\\,dx=\\frac{1}{3}+\\begin{bmatrix}a&b\\\\c&d\\end{bmatrix}+\\mathbb{R}', true);
-  expect(svg).toContain('<svg'); expect(svg).toContain('<path');
-  expect(svg).not.toContain('https:'); expect(svg).not.toContain('<script');
+it('renders KaTeX HTML with bundled glyphs, fractions, integrals and AMS matrices', () => {
+  const html = renderMath('\\int_0^1 x^2\\,dx=\\frac{1}{3}+\\begin{bmatrix}a&b\\\\c&d\\end{bmatrix}+\\mathbb{R}', true);
+  expect(html).toContain('katex');
+  expect(html).toMatch(/frac|mfrac|mord/);
+  expect(html).not.toContain('https:');
+  expect(html).not.toContain('<script');
 });
 it('reports malformed formulas without changing their source', () => {
   const source = '\\frac{broken'; expect(() => renderMath(source, false)).toThrow();

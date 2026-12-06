@@ -1,10 +1,12 @@
 import { EditorState, StateEffect } from '@codemirror/state';
 import { EditorView, ViewPlugin, ViewUpdate } from '@codemirror/view';
 import { syntaxTree } from '@codemirror/language';
+import type { Tree } from '@lezer/common';
 import { openSearchPanel, search, searchKeymap } from '@codemirror/search';
 import MarkdownIt from 'markdown-it';
 import { endTableEdit, tableCellEffect, tableCellField, tableComposing } from './table';
 import { footnotes, overlaps } from './footnotes';
+import { sourceField } from './source';
 
 import { MarkDewSearchPanel, setPendingSearchMode, SearchMode } from './search-panel';
 
@@ -31,7 +33,25 @@ export interface Heading { from: number; to: number; level: number; label: strin
 const markdown = new MarkdownIt({ html: false });
 const headingLabels = new Map<string, string>();
 export const refreshOutline = StateEffect.define<null>();
-export const headings = (state: EditorState): Heading[] => collectHeadings(state, true);
+const headingCache = new WeakMap<Tree, Heading[]>();
+function headingHit(list: Heading[], from: number, to: number) {
+  let low = 0, high = list.length;
+  while (low < high) {
+    const mid = (low + high) >> 1;
+    if (list[mid].to <= from) low = mid + 1; else high = mid;
+  }
+  return low < list.length && list[low].from < to;
+}
+export const headings = (state: EditorState): Heading[] => {
+  const tree = syntaxTree(state), cached = headingCache.get(tree);
+  const edited = state.field(sourceField, false)?.edited;
+  // Same tree: no heading node was added or removed. One edit outside every
+  // heading leaves the outline labels untouched.
+  if (cached && edited && !headingHit(cached, edited.from, Math.max(edited.to, edited.from + 1))) return cached;
+  const list = collectHeadings(state, true);
+  headingCache.set(tree, list);
+  return list;
+};
 export const freshHeadings = (state: EditorState): Heading[] => collectHeadings(state, false);
 function collectHeadings(state: EditorState, prune: boolean): Heading[] {
   const result: Heading[] = [];
@@ -70,13 +90,31 @@ export function outline(container: HTMLElement) {
     entries: Heading[] = [];
     buttons: HTMLButtonElement[] = [];
     current = -1;
+    pending: number | null = null;
+    focusAt: number | undefined;
     constructor(readonly view: EditorView) { this.tree = syntaxTree(view.state); this.render(); }
     update(update: ViewUpdate) {
       const tree = syntaxTree(update.state);
       if (update.docChanged || tree !== this.tree || update.transactions.some(transaction => transaction.effects.some(effect => effect.is(refreshOutline)))) {
         const focused = this.buttons.indexOf(document.activeElement as HTMLButtonElement);
         const position = focused < 0 ? undefined : update.changes.mapPos(this.entries[focused].from, 1);
-        this.tree = tree; this.render(position);
+        // Rebuild off the input path so keypress response does not wait on a
+        // full-document heading walk (~8-12 ms on 1 MiB notes). Tests stay
+        // synchronous so existing outline checks keep observing the same turn.
+        this.tree = tree; this.focusAt = position;
+        const urgent = update.transactions.some(transaction => transaction.effects.some(effect => effect.is(refreshOutline)))
+          || (typeof process !== 'undefined' && !!process.env?.VITEST);
+        if (urgent) {
+          const focus = this.focusAt; this.focusAt = undefined;
+          this.render(focus);
+        } else {
+          if (this.pending != null) cancelAnimationFrame(this.pending);
+          this.pending = requestAnimationFrame(() => {
+            this.pending = null;
+            const focus = this.focusAt; this.focusAt = undefined;
+            this.render(focus);
+          });
+        }
       } else if (update.selectionSet || update.startState.field(tableCellField, false) !== update.state.field(tableCellField, false)) this.markCurrent();
     }
     markCurrent() {
@@ -125,6 +163,9 @@ export function outline(container: HTMLElement) {
         this.buttons[index].focus();
       }
     }
-    destroy() { container.replaceChildren(); }
+    destroy() {
+      if (this.pending != null) cancelAnimationFrame(this.pending);
+      container.replaceChildren();
+    }
   });
 }

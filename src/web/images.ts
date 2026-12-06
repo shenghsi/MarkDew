@@ -2,8 +2,6 @@ import { Facet, StateEffect, StateField } from '@codemirror/state';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import MarkdownIt from 'markdown-it';
 import { imageSize } from 'image-size';
-import { svgImage } from './svg-image';
-
 export const imageBasePath = Facet.define<string, string>({ combine: paths => paths[0] || '' });
 export const imageDocument = Facet.define<number, number | undefined>({ combine: ids => ids[0] });
 export const setImagePath = StateEffect.define<string>();
@@ -33,11 +31,13 @@ export function imageReader(source: () => string, path: string, document?: numbe
 export const imageLimit = 8 * 1024 * 1024;
 export const imageSideLimit = 16384;
 export const imagePixelLimit = 32 * 1024 * 1024;
-export function prepareImage(bytes: Uint8Array): { mime: string; bytes: Uint8Array } {
+export async function prepareImage(bytes: Uint8Array): Promise<{ mime: string; bytes: Uint8Array }> {
   if (!bytes.length || bytes.length > imageLimit) throw new Error('The image exceeds the 8 MiB limit.');
   let raster = false;
   try { imageMime(bytes); raster = true; } catch { /* XML parsing checks other input. */ }
   if (raster) return { mime: validateRaster(bytes), bytes };
+  // css-tree SVG sanitization stays off the startup graph (~300 KiB).
+  const { svgImage } = await import('./svg-image');
   const prepared = new TextEncoder().encode(svgImage(bytes, imageSideLimit, imagePixelLimit));
   if (prepared.length > imageLimit) throw new Error('The prepared SVG exceeds the 8 MiB limit.');
   return { mime: 'image/svg+xml', bytes: prepared };
@@ -120,7 +120,7 @@ export function mountImage(dom: HTMLElement, image: ImageInfo, measure: () => vo
     if (kind !== 'https') {
       const bytes = kind === 'data' ? dataBytes(image.destination) : new Uint8Array(await read(image.destination, image.path));
       if (!current()) return;
-      const prepared = prepareImage(bytes);
+      const prepared = await prepareImage(bytes);
       objectURL = URL.createObjectURL(new Blob([prepared.bytes as BlobPart], { type: prepared.mime })); url = objectURL;
     }
     if (!current()) { release(); return; }

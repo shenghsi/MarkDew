@@ -96,11 +96,14 @@ it('uses the full path for partial parsing and replaces the index after settleme
   const source = ('# Heading\n\nParagraph **strong** and `code`.\n\n').repeat(25000);
   let state = EditorState.create({ doc: source, extensions: [documentLanguage(), livePreview] });
   expect(syntaxTreeAvailable(state, state.doc.length)).toBe(false);
-  expect(state.field(previewField).mode).toBe('full');
+  // Large docs defer preview work until the tree settles or an edit forces work.
+  expect(state.field(previewField).mode).toBe('partial');
   expect(state.field(previewField).index).toBeUndefined();
   const at = source.indexOf('Paragraph') + 3;
   state = state.update({ changes: { from: at, insert: '中' } }).state;
-  expect(state.field(previewField).mode).toBe('full');
+  // Large docs stay windowed through edits so typing never forces a full-document
+  // collect+decorate; the local-edit index still requires a settled full plan.
+  expect(state.field(previewField).mode).toBe('partial');
   expect(state.field(previewField).index).toBeUndefined();
   // A complete small mixed-language document gives a deterministic acceptance
   // precondition. Production parser time budgets are unchanged.

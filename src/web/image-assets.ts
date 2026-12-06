@@ -9,7 +9,7 @@ export async function copyImageBytes(view: EditorView, bytes: Uint8Array, curren
   if (id === undefined || !base) throw new Error('Save the document before copying an image.');
   const valid = () => current() && !blocked() && view.state.facet(imageDocument) === id && view.state.field(imagePath, false) === base;
   if (!valid()) return null;
-  prepareImage(bytes);
+  await prepareImage(bytes);
   if (!valid()) return null;
   try {
     return await call<string>('copy_image', bytes, { headers: {

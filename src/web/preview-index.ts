@@ -54,7 +54,50 @@ export function createIndex(state: EditorState, decorations: DecorationSet, elig
 }
 
 export interface Counts { visitedBlocks: number; rebuiltItems: number; rebuiltRanges: number }
-export function updateIndex(index: Index, transaction: Transaction, build: (state: EditorState, tree: Tree) => { decorations: DecorationSet; items: number } | undefined, rejected?: (reason: unknown) => void, eligible: Eligibility = plain): { index: Index; counts: Counts } | undefined {
+function unshifted(set: { between(from: number, to: number, f: (start: number, end: number) => void): void }, from: number, to: number) {
+  let ok = true;
+  set.between(from, to, (start, end) => {
+    if ((start >= from && start < to) || (end > from && end < to)) ok = false;
+  });
+  return ok;
+}
+// A caret step that lands on a decoration edge shows or hides that edge.
+// A step that stays in the open interior leaves every range in place.
+function caretCrosses(set: { between(from: number, to: number, f: (start: number, end: number) => void): void }, beforeFrom: number, beforeTo: number, afterFrom: number, afterTo: number) {
+  if (beforeFrom === afterFrom && beforeTo === afterTo) return false;
+  const lo = Math.min(beforeFrom, beforeTo, afterFrom, afterTo);
+  const hi = Math.max(beforeFrom, beforeTo, afterFrom, afterTo);
+  let hit = false;
+  set.between(Math.max(0, lo - 1), hi + 1, (start, end) => {
+    if ((start >= lo && start <= hi) || (end >= lo && end <= hi)) hit = true;
+  });
+  return hit;
+}
+const wordPattern = /^[\p{L}\p{N}\p{M}'’\-]*$/u;
+const wordCharPattern = /^[\p{L}\p{N}\p{M}'’\-]$/u;
+function asciiWord(text: string) {
+  if (!text) return false;
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    if (!((code >= 48 && code <= 57) || (code >= 65 && code <= 90) || (code >= 97 && code <= 122) || code === 39 || code === 45)) return false;
+  }
+  return true;
+}
+function wordText(text: string) {
+  return asciiWord(text) || wordPattern.test(text);
+}
+function wordChar(text: string) {
+  return text.length === 1 && (asciiWord(text) || wordCharPattern.test(text));
+}
+function edgeChar(text: string, last: boolean) {
+  if (!text) return '';
+  const index = last ? text.length - 1 : 0;
+  const code = text.charCodeAt(index);
+  if (code < 0xD800 || code > 0xDFFF) return text[index];
+  const points = Array.from(text);
+  return (last ? points[points.length - 1] : points[0]) || '';
+}
+export function updateIndex(index: Index, transaction: Transaction, build: (state: EditorState, tree: Tree) => { decorations: DecorationSet; items: number } | undefined, rejected?: (reason: unknown) => void, eligible: Eligibility = plain, reuseDecorations = false): { index: Index; counts: Counts } | undefined {
   const before = transaction.startState, after = transaction.state, changes = transaction.changes;
   if (!transaction.docChanged || !completeDocument(after)) return;
   if (before.selection.ranges.length !== 1 || after.selection.ranges.length !== 1) return;
@@ -62,11 +105,12 @@ export function updateIndex(index: Index, transaction: Transaction, build: (stat
   changes.iterChanges((from, to, _a, _b, insert) => edits.push({ from, to, insert: insert.toString() }));
   if (edits.length !== 1) return;
   const edit = edits[0], removed = before.sliceDoc(edit.from, edit.to);
-  if (!/^[\p{L}\p{N}\p{M}]*$/u.test(edit.insert) || !/^[\p{L}\p{N}\p{M}]*$/u.test(removed)) return;
-  // Complete word neighbors exclude structural edits and surrogate splitting.
-  const left = Array.from(before.sliceDoc(Math.max(0, edit.from - 2), edit.from)).at(-1) || '';
-  const right = Array.from(before.sliceDoc(edit.to, Math.min(before.doc.length, edit.to + 2)))[0] || '';
-  if (!/^\p{L}$/u.test(left) || !/^[\p{L}\p{N}\p{M}]$/u.test(right)) return;
+  if (!wordText(edit.insert) || !wordText(removed)) return;
+  // Word-ish neighbors keep local rebuilds away from Markdown structure. Allow
+  // digits/marks/hyphens/apostrophes so ordinary typing stays on the indexed path.
+  const left = edgeChar(before.sliceDoc(Math.max(0, edit.from - 2), edit.from), true);
+  const right = edgeChar(before.sliceDoc(edit.to, Math.min(before.doc.length, edit.to + 2)), false);
+  if (!wordChar(left) || !wordChar(right)) return;
   let touched: { from: number; to: number; value: Block } | undefined;
   index.blocks.between(edit.from, edit.to, (from, to, value) => {
     if (from < edit.from && to > edit.to) touched = { from, to, value };
@@ -84,7 +128,16 @@ export function updateIndex(index: Index, transaction: Transaction, build: (stat
   if (!node || node.name !== 'Paragraph' || node.from !== from || node.to !== to || !eligible(node, after)) {
     rejected?.({ phase: 'paragraph', old: [old.from, old.to], mapped: [from, to], actual: node && [node.name, node.from, node.to] }); return;
   }
-  const mapped = index.blocks.map(changes), counts: Counts = { visitedBlocks: 1, rebuiltItems: 0, rebuiltRanges: 0 };
+  const neutral = edit.insert.length === removed.length;
+  // Same tree and same length, and the caret stayed off decoration edges.
+  // Marks do not store the changed letter, so the decoration set stays put.
+  if (reuseDecorations && neutral && node.tree === old.value.tree
+      && unshifted(index.blocks, edit.from, edit.to) && unshifted(index.decorations, edit.from, edit.to)
+      && !caretCrosses(index.decorations, before.selection.main.from, before.selection.main.to, after.selection.main.from, after.selection.main.to)) {
+    return { index, counts: { visitedBlocks: 1, rebuiltItems: 0, rebuiltRanges: 0 } };
+  }
+  const counts: Counts = { visitedBlocks: 1, rebuiltItems: 0, rebuiltRanges: 0 };
+  const mapped = neutral && unshifted(index.blocks, edit.from, edit.to) ? index.blocks : index.blocks.map(changes);
   // The mapped neighbors must still be complete blocks with identical trees
   // and source envelopes. No old state or old absolute-item chain is retained.
   const rebuild = [node];
@@ -97,13 +150,15 @@ export function updateIndex(index: Index, transaction: Transaction, build: (stat
       mapped.between(neighbor.from, neighbor.to, (start, end, value) => {
         if (start === neighbor!.from && end === neighbor!.to) prior = value;
       });
+      // The same tree object is still the parse of this block. A letter edit
+      // keeps that object and does not need a fresh source copy to prove it.
+      if (prior && prior.tree === neighbor.tree) { stable = true; break; }
       const sourceMatches = !!prior && prior.source === after.sliceDoc(neighbor.from, neighbor.to);
       const lineMatches = after.doc.lineAt(neighbor.from).from === neighbor.from && after.doc.lineAt(neighbor.to).to === neighbor.to;
       if (!prior || !sourceMatches || !lineMatches || !eligible(neighbor, after)) {
         rejected?.({ phase: 'neighbor', neighbor: [neighbor.name, neighbor.from, neighbor.to],
           indexed: !!prior, tree: prior?.tree === neighbor.tree, sourceMatches, lineMatches }); return;
       }
-      if (prior.tree === neighbor.tree) { stable = true; break; }
       // Equal text is not proof of parser identity. Rebuild this new tree and
       // continue until a stable outer boundary, or use the full path.
       rebuild.push(neighbor); dirtyFrom = Math.min(dirtyFrom, neighbor.from); dirtyTo = Math.max(dirtyTo, neighbor.to);
@@ -120,7 +175,8 @@ export function updateIndex(index: Index, transaction: Transaction, build: (stat
   const add = [];
   for (const cursor = replacement.iter(); cursor.value; cursor.next()) add.push(cursor.value.range(cursor.from, cursor.to));
   counts.rebuiltItems = region.items; counts.rebuiltRanges = add.length;
-  const decorations = index.decorations.map(changes).update({ filterFrom: dirtyFrom, filterTo: dirtyTo,
+  const baseDecorations = neutral && unshifted(index.decorations, edit.from, edit.to) ? index.decorations : index.decorations.map(changes);
+  const decorations = baseDecorations.update({ filterFrom: dirtyFrom, filterTo: dirtyTo,
     filter: (start, end) => end < dirtyFrom || start > dirtyTo, add, sort: true });
   return { index: { blocks: mapped.update({ filterFrom: dirtyFrom, filterTo: dirtyTo,
     filter: (start, end) => end < dirtyFrom || start > dirtyTo,

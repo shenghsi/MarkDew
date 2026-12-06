@@ -16,7 +16,7 @@ import {
   TABLE_SIZE_KEY, TABLE_SIZE_DEFAULT, TABLE_SIZES,
   FONT_KEYS, installedFonts,
 } from './font-settings';
-import { PANDOC_PATH_KEY } from './pandoc-exchange';
+import { PANDOC_PATH_KEY } from './pandoc-settings';
 import {
   t,
   getCurrentLanguage,

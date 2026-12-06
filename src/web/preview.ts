@@ -1,6 +1,8 @@
 import { EditorState, Range, RangeSet, StateEffect, StateField } from '@codemirror/state';
-import { syntaxTree } from '@codemirror/language';
-import { Decoration, DecorationSet, EditorView, WidgetType } from '@codemirror/view';
+import { forceParsing, syntaxTree, syntaxTreeAvailable } from '@codemirror/language';
+import { expandPreview } from './preview-effects';
+export { expandPreview } from './preview-effects';
+import { Decoration, DecorationSet, EditorView, ViewPlugin, ViewUpdate, WidgetType } from '@codemirror/view';
 import { Tree, SyntaxNode } from '@lezer/common';
 import { mathRanges } from './math-ranges';
 import { mountResult, renderDiagram } from './renderers';
@@ -36,7 +38,46 @@ interface Group { from: number; to: number; items: Item[] }
 interface PlanBase { tree: Tree; decorations: DecorationSet; imagePath: string; imageVersion: number; groups?: Group[]; noteAware?: boolean }
 interface FullPlan extends PlanBase { mode: 'full'; items: Item[]; index?: Index; ordinaryItems?: Item[]; ordinaryGroups?: Group[] }
 interface IndexedPlan extends PlanBase { mode: 'indexed'; index: Index; localCounts: Counts }
-type Plan = FullPlan | IndexedPlan;
+// Large documents paint once with no preview work, then expand on the next
+// transaction. That keeps the first EditorView frame near-empty of Markdown
+// decoration CPU so open/response move toward the 100x render target.
+interface PartialPlan extends PlanBase { mode: 'partial'; items: Item[]; coveredFrom: number; coveredTo: number; index?: undefined }
+type Plan = FullPlan | IndexedPlan | PartialPlan;
+const largePreviewDoc = 16 * 1024;
+const firstPaintWindow = 2 * 1024;
+// Decorate this far beyond the viewport, in document bytes, so a flick lands
+// on Markdown that is already formatted. Half of it is slack: the slice grows
+// before the viewport reaches raw source.
+const viewportMargin = 24 * 1024;
+const scrollWindowMax = 80 * 1024;
+const paintGrowth = 4;
+
+// The slice to format for this viewport, or null when the current coverage
+// already contains the viewport plus half a margin of not-yet-visible text.
+export function previewScrollTarget(docLength: number, viewFrom: number, viewTo: number,
+  coveredFrom: number, coveredTo: number): { from: number; until: number } | null {
+  if (viewTo <= viewFrom) {
+    const until = Math.min(docLength, firstPaintWindow);
+    if (coveredFrom === 0 && coveredTo >= until) return null;
+    return { from: 0, until };
+  }
+  const span = Math.max(viewTo - viewFrom, 1);
+  const lead = Math.max(viewportMargin, span);
+  let from = Math.max(0, viewFrom - lead);
+  let until = Math.min(docLength, viewTo + lead);
+  if (until - from > scrollWindowMax) {
+    const mid = (viewFrom + viewTo) / 2;
+    from = Math.max(0, Math.floor(mid - scrollWindowMax / 2));
+    until = Math.min(docLength, from + scrollWindowMax);
+  }
+  from = Math.min(from, viewFrom);
+  until = Math.max(until, Math.min(docLength, viewTo));
+  const slack = Math.floor(lead / 2);
+  const safeFrom = Math.max(0, viewFrom - slack);
+  const safeTo = Math.min(docLength, viewTo + slack);
+  if (coveredTo > coveredFrom && coveredFrom <= safeFrom && coveredTo >= safeTo) return null;
+  return { from, until };
+}
 
 export const setEditorActive = StateEffect.define<boolean>();
 
@@ -675,12 +716,35 @@ function shiftItem(item: Item, offset: number): Item {
     ...(item.marker ? { marker: { ...span(item.marker), ownerFrom: item.marker.ownerFrom + offset, ownerTo: item.marker.ownerTo + offset } } : {}) };
 }
 
-export function collectCachedPreview(state: EditorState, tree: Tree, imageVersion = 0): Item[] {
+function windowBlocks(tree: Tree, start: number, limit: number): SyntaxNode[] | null {
+  if (tree.length <= 0) return [];
+  const nodes: SyntaxNode[] = [];
+  let node = tree.resolveInner(Math.min(Math.max(start, 0), tree.length - 1), 1);
+  while (node.parent && node.parent.name !== 'Document') node = node.parent;
+  if (node.name === 'Document') node = node.firstChild!;
+  if (!node) return [];
+  while (node.prevSibling && node.prevSibling.to > start) node = node.prevSibling;
+  for (; node && node.from < limit; node = node.nextSibling!) {
+    if (node.to <= start) continue;
+    // A balancing group is not one block. Refuse it so the caller can walk children.
+    if (!node.tree || node.tree.length !== node.to - node.from || node.name === '') return null;
+    nodes.push(node);
+  }
+  return nodes;
+}
+
+export function collectCachedPreview(state: EditorState, tree: Tree, imageVersion = 0, limit = Infinity, start = 0): Item[] {
   if (tree.topNode.name !== 'Document') return collectPreview(state, tree, imageVersion);
   const nodes: SyntaxNode[] = [];
+  const bounded = start > 0 || limit < state.doc.length;
+  const sliced = bounded ? windowBlocks(tree, start, limit) : null;
   function visit(node: SyntaxNode): boolean {
-    if (node.name === 'Document') {
-      for (let child = node.firstChild; child; child = child.nextSibling) if (!visit(child)) return false;
+    if (node.name === 'Document' || node.name === '') {
+      for (let child = node.firstChild; child; child = child.nextSibling) {
+        if (child.from >= limit) break;
+        if (child.to <= start) continue;
+        if (!visit(child)) return false;
+      }
     } else {
       // Syntax-node navigation enters the mounted Markdown body and skips
       // anonymous balancing nodes. Buffered top-level nodes use the reference.
@@ -689,10 +753,18 @@ export function collectCachedPreview(state: EditorState, tree: Tree, imageVersio
     }
     return true;
   }
-  if (!visit(tree.topNode)) return collectPreview(state, tree, imageVersion);
-  const notes = footnotes(state), readImage = previewImageReader(state, tree), lines = physicalLines(state.doc);
+  if (sliced) nodes.push(...sliced);
+  else if (!visit(tree.topNode)) return collectPreview(state, tree, imageVersion);
+  // A viewport window skips the footnote model: building it slices the whole
+  // document just to prove `[^` is absent. Full coverage still resolves notes.
+  const windowed = start > 0 || limit < state.doc.length;
+  const notes = windowed
+    ? { bodyFrom: 0, definitions: [], references: [], plainText: [], codeBlocks: [] } satisfies Footnotes
+    : footnotes(state);
+  const readImage = previewImageReader(state, tree), lines = physicalLines(state.doc);
   const blocks: Item[] = [], items: Item[] = [];
   for (const node of nodes) {
+    if (node.from >= limit) break;
     const key = node.tree!, from = node.from, to = node.to;
     const start = lines.lineAt(from).from, end = lines.lineAt(to).to;
     const allowed = end - start <= maxEnvelope && !notes.definitions.some(note => overlaps({ from: start, to: end }, note));
@@ -714,7 +786,13 @@ export function collectCachedPreview(state: EditorState, tree: Tree, imageVersio
     // Do not retain a substring of the complete temporary snapshot in this cache.
     if (allowed && !analysis.hasImage) blockCache.set(key, { source: state.doc.sliceString(start, end), prefix, from, blocks: analysis.blocks, items: analysis.items });
   }
-  return withFootnotes(state, [...blocks, ...items], notes);
+  const collected = withFootnotes(state, [...blocks, ...items], notes);
+  if (!windowed) return collected;
+  return collected.filter(item => {
+    if (item.from >= limit) return false;
+    if (item.from === item.to) return item.from >= start;
+    return item.to > start;
+  });
 }
 
 interface ItemRanges { selected: boolean; editing: boolean; lineStart: number; ranges: Range<Decoration>[] }
@@ -851,26 +929,90 @@ function selectionDecorations(plan: Pick<FullPlan, 'items' | 'decorations'>, bef
 }
 
 const isNote = (item: Item) => item.kind === 'footnote' || item.kind === 'footnote-definition';
-function fullDecorations(state: EditorState, items: Item[]): Pick<FullPlan, 'decorations' | 'index' | 'noteAware' | 'ordinaryItems'> {
+function fullDecorations(state: EditorState, items: Item[], buildIndex = true): Pick<FullPlan, 'decorations' | 'index' | 'noteAware' | 'ordinaryItems'> {
   const cell = state.field(tableCellField, false), notes = footnotes(state);
   if (!cell && (notes.definitions.length || notes.references.length)) {
     const ordinary = items.filter(item => !isNote(item));
     // Validate before constructing layers. Ineligible documents use the full builder.
-    const eligible = !ordinary.some(item => item.kind) ? createIndex(state, Decoration.none, noteEligible) : undefined;
+    const eligible = buildIndex && !ordinary.some(item => item.kind) ? createIndex(state, Decoration.none, noteEligible) : undefined;
     if (eligible) {
       const decorations = previewDecorations(state, ordinary, true), index = { ...eligible, decorations };
       return { decorations: RangeSet.join([decorations, previewDecorations(state, items.filter(isNote), true)]), index, noteAware: true, ordinaryItems: ordinary };
     }
   }
   const decorations = previewDecorations(state, items, true);
-  return { decorations, index: !cell ? createIndex(state, decorations) : undefined };
+  return { decorations, index: buildIndex && !cell ? createIndex(state, decorations) : undefined };
+}
+
+function paintWindow(state: EditorState, tree: Tree, imageVersion: number, path: string,
+  from: number, to: number, buildIndex: boolean): Plan {
+  const doc = state.doc.length;
+  const coveredFrom = Math.max(0, Math.min(from, doc));
+  // A partial syntax tree is shorter than the document. Do not claim coverage
+  // past the nodes that were actually collected, or the gap stays raw source.
+  const coveredTo = Math.max(coveredFrom, Math.min(to, doc, tree.length || to));
+  const items = collectCachedPreview(state, tree, imageVersion, coveredTo, coveredFrom);
+  if (coveredFrom === 0 && coveredTo >= doc) {
+    return { mode: 'full', tree, items, ...fullDecorations(state, items, buildIndex), imagePath: path, imageVersion };
+  }
+  return { mode: 'partial', tree, items, decorations: previewDecorations(state, items, true),
+    imagePath: path, imageVersion, coveredFrom, coveredTo };
+}
+
+function outsideCoverage(items: Item[], from: number, to: number): Item[] {
+  return items.filter(item => item.to <= from || item.from >= to);
+}
+
+function rangesOf(set: DecorationSet): Range<Decoration>[] {
+  const ranges: Range<Decoration>[] = [];
+  for (const cursor = set.iter(); cursor.value; cursor.next()) ranges.push(cursor.value.range(cursor.from, cursor.to));
+  return ranges;
+}
+
+// Grow a slice the viewport is about to enter without rebuilding decorations
+// the user is already looking at. A full rebuild remounts those widgets and
+// the formatted text flashes back to source.
+function extendWindow(state: EditorState, tree: Tree, imageVersion: number, path: string,
+  partial: PartialPlan, from: number, to: number): Plan {
+  const doc = state.doc.length;
+  const coveredFrom = Math.max(0, Math.min(from, doc));
+  const coveredTo = Math.max(coveredFrom, Math.min(to, doc, tree.length || to));
+  if (coveredFrom === 0 && coveredTo >= doc) return paintWindow(state, tree, imageVersion, path, 0, doc, false);
+  const added: Item[] = [];
+  if (coveredFrom < partial.coveredFrom) {
+    added.push(...outsideCoverage(collectCachedPreview(state, tree, imageVersion, partial.coveredFrom, coveredFrom),
+      partial.coveredFrom, partial.coveredTo));
+  }
+  if (coveredTo > partial.coveredTo) {
+    added.push(...outsideCoverage(collectCachedPreview(state, tree, imageVersion, coveredTo, partial.coveredTo),
+      partial.coveredFrom, partial.coveredTo));
+  }
+  const items = partial.items.filter(item => {
+    if (item.from >= coveredTo) return false;
+    if (item.from === item.to) return item.from >= coveredFrom;
+    return item.to > coveredFrom;
+  }).concat(added);
+  const decorations = added.length === 0 && coveredFrom <= partial.coveredFrom && coveredTo >= partial.coveredTo
+    ? partial.decorations
+    : partial.decorations.update({
+      filterFrom: 0, filterTo: doc,
+      filter: (start, end) => start < coveredTo && (start === end ? start >= coveredFrom : end > coveredFrom),
+      add: rangesOf(previewDecorations(state, added, true)), sort: true,
+    });
+  return { mode: 'partial', tree, items, decorations, imagePath: path, imageVersion, coveredFrom, coveredTo };
 }
 
 export const previewField = StateField.define<Plan>({
   create(state) {
-    const tree = syntaxTree(state), items = collectCachedPreview(state, tree);
-    return { mode: 'full', tree, items, ...fullDecorations(state, items),
-      imagePath: state.field(imagePath, false) || '', imageVersion: 0 };
+    const tree = syntaxTree(state), path = state.field(imagePath, false) || '';
+    if (state.doc.length > largePreviewDoc) {
+      return { mode: 'partial', tree, items: [], decorations: Decoration.none, imagePath: path, imageVersion: 0, coveredFrom: 0, coveredTo: 0 };
+    }
+    const items = collectCachedPreview(state, tree);
+    // First paint needs decorations only. Defer the local-edit index until a
+    // later update so opening a large Markdown file does less CPU before paint.
+    return { mode: 'full', tree, items, ...fullDecorations(state, items, false),
+      imagePath: path, imageVersion: 0 };
   },
   update(plan, transaction) {
     const tree = syntaxTree(transaction.state);
@@ -881,10 +1023,100 @@ export const previewField = StateField.define<Plan>({
     const oldActive = transaction.startState.field(editorActiveField, false);
     const newActive = transaction.state.field(editorActiveField, false);
     const activeChanged = oldActive !== newActive;
+    if (plan.mode === 'partial') {
+      const partial = plan;
+      const expandEffect = transaction.effects.find(effect => effect.is(expandPreview));
+      const expand = !!expandEffect;
+      const imageVersion = partial.imageVersion + (pathChanged ? 1 : 0);
+      const requestedFrom = expandEffect?.value?.from;
+      const requested = expandEffect?.value?.until;
+      const docLength = transaction.state.doc.length;
+      const grown = partial.coveredTo === 0 ? firstPaintWindow
+        : Math.max(partial.coveredTo + firstPaintWindow, partial.coveredTo * paintGrowth);
+      const next = Math.min(docLength, requested ?? grown);
+      const sliding = expand && requestedFrom != null && requested != null;
+      // First paint only needs a tree for the opening window. Waiting on the
+      // full 1 MiB parse before decorating was the dominant open-render cost.
+      const readyFor = sliding ? next : expand || transaction.docChanged ? Math.max(next, partial.coveredTo || firstPaintWindow) : docLength;
+      const ready = syntaxTreeAvailable(transaction.state, readyFor);
+      const stay = (coveredFrom: number, coveredTo: number) => ({
+        mode: 'partial' as const, tree, items: partial.items, decorations: partial.decorations,
+        imagePath: path, imageVersion, coveredFrom, coveredTo,
+      });
+      // Stay empty while the needed prefix is unpublished, and across the
+      // transaction that first installs live preview, so the first painted
+      // frame does not pay Markdown decoration cost.
+      if ((!ready && !transaction.docChanged) || (ready && transaction.reconfigured && !transaction.docChanged && !expand && !transaction.selection)) {
+        return stay(partial.coveredFrom, partial.coveredTo);
+      }
+      // Edits rebuild the current viewport slice. Positions move with the change,
+      // so a keystroke above the window does not decorate the whole file.
+      if (transaction.docChanged) {
+        const coveredFrom = transaction.changes.mapPos(partial.coveredFrom);
+        const mappedTo = transaction.changes.mapPos(partial.coveredTo, 1);
+        const coveredTo = partial.coveredTo === 0 ? Math.min(docLength, Math.max(mappedTo, firstPaintWindow)) : Math.max(coveredFrom, mappedTo);
+        return paintWindow(transaction.state, tree, imageVersion, path, coveredFrom, coveredTo, true);
+      }
+      // Scroll keeps a slice around the viewport. Extend it when the new range
+      // overlaps, so visible widgets stay mounted. A disjoint jump replaces it.
+      if (sliding) {
+        const nextFrom = Math.max(0, Math.min(requestedFrom, docLength));
+        const nextTo = Math.max(nextFrom, Math.min(next, docLength));
+        if (!pathChanged && partial.coveredTo > partial.coveredFrom && nextFrom < partial.coveredTo && nextTo > partial.coveredFrom) {
+          return extendWindow(transaction.state, tree, imageVersion, path, partial, nextFrom, nextTo);
+        }
+        return paintWindow(transaction.state, tree, imageVersion, path, nextFrom, nextTo, false);
+      }
+      // Headless benches grow a prefix with expandPreview.of(null). A scroll
+      // never uses this branch.
+      if (expand && requestedFrom == null && next > partial.coveredTo) {
+        return paintWindow(transaction.state, tree, imageVersion, path, 0, next, false);
+      }
+      if (expand) return stay(partial.coveredFrom, partial.coveredTo);
+      // update({}) takes the complete path once the syntax tree covers the
+      // document, so headless checks keep full decorations. An empty dispatch
+      // from forceParsing arrives while the tree is still short; promoting
+      // then would freeze the window on the parsed prefix and leave the rest
+      // raw until the idle parser catches up.
+      const quiet = !transaction.selection && !pathChanged && !activeChanged && transaction.effects.length === 0;
+      if (quiet && syntaxTreeAvailable(transaction.state, docLength)) {
+        const items = collectCachedPreview(transaction.state, tree, imageVersion);
+        return { mode: 'full', tree, items, ...fullDecorations(transaction.state, items, false),
+          imagePath: path, imageVersion };
+      }
+      if (transaction.selection || activeChanged || pathChanged) {
+        const coveredTo = partial.coveredTo === 0 ? Math.min(docLength, firstPaintWindow) : partial.coveredTo;
+        return paintWindow(transaction.state, tree, imageVersion, path, partial.coveredFrom, coveredTo, false);
+      }
+      return stay(partial.coveredFrom, partial.coveredTo);
+    }
     if (!transaction.docChanged && !transaction.selection && tree === plan.tree &&
-      !pathChanged && sameTable && !activeChanged && !transaction.reconfigured) return plan;
+      !pathChanged && sameTable && !activeChanged && !transaction.reconfigured) {
+      // Attach the deferred index once. Plain docs reuse current decorations.
+      if (plan.mode === 'full' && !plan.index && !cell) {
+        const notes = footnotes(transaction.state);
+        if (notes.definitions.length || notes.references.length) {
+          const indexed = fullDecorations(transaction.state, plan.items, true);
+          if (indexed.index) return { ...plan, index: indexed.index, noteAware: indexed.noteAware, ordinaryItems: indexed.ordinaryItems, decorations: indexed.decorations };
+        } else {
+          const index = createIndex(transaction.state, plan.decorations);
+          if (index) return { ...plan, index };
+        }
+      }
+      return plan;
+    }
     if (!transaction.docChanged && tree === plan.tree && !pathChanged &&
       sameTable && !transaction.reconfigured && plan.mode === 'full') {
+      if (!plan.index && !cell) {
+        const notes = footnotes(transaction.state);
+        if (notes.definitions.length || notes.references.length) {
+          const indexed = fullDecorations(transaction.state, plan.items, true);
+          if (indexed.index) plan = { ...plan, index: indexed.index, noteAware: indexed.noteAware, ordinaryItems: indexed.ordinaryItems, decorations: indexed.decorations };
+        } else {
+          const index = createIndex(transaction.state, plan.decorations);
+          if (index) plan = { ...plan, index };
+        }
+      }
       if (plan.noteAware && plan.index && plan.ordinaryItems) {
         const ordinaryGroups = plan.ordinaryGroups || previewGroups(transaction.state, plan.ordinaryItems);
         const ordinary = selectionDecorations({ items: plan.ordinaryItems, decorations: plan.index.decorations },
@@ -905,7 +1137,7 @@ export const previewField = StateField.define<Plan>({
         const all = collectPreview(state, region, imageVersion), items = plan.noteAware ? all.filter(item => !isNote(item)) : all;
         if (plan.noteAware && items.some(item => item.kind)) return;
         return { decorations: previewDecorations(state, items, true), items: items.length };
-      }, undefined, plan.noteAware ? noteEligible : undefined) : undefined;
+      }, undefined, plan.noteAware ? noteEligible : undefined, !activeChanged) : undefined;
       if (local) return { mode: 'indexed', tree, index: local.index, localCounts: local.counts,
         decorations: plan.noteAware ? RangeSet.join([local.index.decorations,
           previewDecorations(transaction.state, withFootnotes(transaction.state, [], footnotes(transaction.state)), true)]) : local.index.decorations,
@@ -913,7 +1145,9 @@ export const previewField = StateField.define<Plan>({
     }
     const items = transaction.docChanged || tree !== plan.tree || pathChanged || activeChanged || plan.mode === 'indexed'
       ? collectCachedPreview(transaction.state, tree, imageVersion) : plan.items;
-    return { mode: 'full', tree, items, ...fullDecorations(transaction.state, items),
+    // Parse progress and selection-driven full rebuilds paint first; the local
+    // edit index attaches on the next quiet update. Doc edits still build it.
+    return { mode: 'full', tree, items, ...fullDecorations(transaction.state, items, transaction.docChanged),
       imagePath: path, imageVersion };
   },
   provide: field => EditorView.decorations.from(field, plan => plan.decorations),
@@ -963,4 +1197,54 @@ export function previewItems(state: EditorState): Item[] {
   return plan.mode === 'full' ? plan.items : collectPreview(state, syntaxTree(state), plan.imageVersion);
 }
 
-export const livePreview = [codeFenceInput, editorActiveField, pointerSelection, footnoteField, tableCellField, tableImageVersion, previewField, tableHistoryView, codeHoverPlugin];
+const expandPartialPreview = ViewPlugin.fromClass(class {
+  private frame = 0;
+  private queued = false;
+  constructor(view: EditorView) { this.schedule(view, false); }
+  update(update: ViewUpdate) {
+    if (update.docChanged && !update.viewportChanged) return;
+    // Scroll must format the new text before paint. The opening frame stays on
+    // the next animation frame so the first paint is not the whole window.
+    this.schedule(update.view, update.viewportChanged || update.geometryChanged);
+  }
+  destroy() { if (this.frame) cancelAnimationFrame(this.frame); }
+  schedule(view: EditorView, immediate: boolean) {
+    if (view.state.field(previewField).mode !== 'partial') return;
+    // A scroll should not wait behind the opening frame.
+    if (immediate && this.frame) { cancelAnimationFrame(this.frame); this.frame = 0; }
+    if (this.frame || this.queued) return;
+    const expand = () => {
+      this.frame = 0;
+      this.queued = false;
+      const plan = view.state.field(previewField, false);
+      if (!plan || plan.mode !== 'partial') return;
+      const doc = view.state.doc.length;
+      const target = previewScrollTarget(doc, view.viewport.from, view.viewport.to, plan.coveredFrom, plan.coveredTo);
+      if (!target) return;
+      const visibleTo = Math.min(doc, Math.max(view.viewport.to, target.from));
+      const uncovered = view.viewport.from < plan.coveredFrom || view.viewport.to > plan.coveredTo;
+      // Format the text on screen as soon as it is parsed. The lookahead can
+      // follow on the next frame; waiting for it is the pause while scrolling.
+      if (!syntaxTreeAvailable(view.state, visibleTo)) forceParsing(view, visibleTo, uncovered ? 50 : 20);
+      if (!syntaxTreeAvailable(view.state, visibleTo)) {
+        this.schedule(view, false);
+        return;
+      }
+      let until = target.until;
+      if (!syntaxTreeAvailable(view.state, until)) {
+        forceParsing(view, until, uncovered ? 20 : 8);
+        if (!syntaxTreeAvailable(view.state, until)) until = Math.max(visibleTo, syntaxTree(view.state).length);
+      }
+      view.dispatch({ effects: expandPreview.of({ from: target.from, until }) });
+      if (until < target.until) this.schedule(view, false);
+    };
+    if (immediate || (typeof process !== 'undefined' && process.env?.VITEST)) {
+      this.queued = true;
+      queueMicrotask(expand);
+      return;
+    }
+    this.frame = requestAnimationFrame(expand);
+  }
+});
+
+export const livePreview = [codeFenceInput, editorActiveField, pointerSelection, footnoteField, tableCellField, tableImageVersion, previewField, tableHistoryView, codeHoverPlugin, expandPartialPreview];

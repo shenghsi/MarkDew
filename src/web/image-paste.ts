@@ -3,7 +3,7 @@ import { ensureSyntaxTree } from '@codemirror/language';
 import { imageDocument, imagePath } from './images';
 import { planLink, linkCaptureCurrent, LinkEdit, openLink } from './links';
 import { editGuard } from './edit-guard';
-import { sourceOffset, savedSource, sourceField } from './source';
+import { sourceOffset, savedSource, sourceField, sourceText } from './source';
 import { clipboardImageFiles, imageNativeClipboard, imagePasteMessage, imagePasteGuard, imagePastePolicy, ClipboardPolicy, clipboardVersion, clipboardRequest, clipboardRaster, readClipboardRaster, readClipboardBytes, clipboardSourceLimit } from './clipboard';
 
 const sourceLimit = clipboardSourceLimit;
@@ -11,7 +11,8 @@ const size = (text: string) => new TextEncoder().encode(text).length;
 function fits(view: EditorView, edit: LinkEdit, destination: string, extra: number) {
   const record = view.state.field(sourceField);
   const from = edit.existing ? edit.destinationFrom : edit.from, to = edit.existing ? edit.destinationTo : edit.to;
-  const removed = record.raw.slice(sourceOffset(record, from), sourceOffset(record, to));
+  const body = sourceText(record);
+  const removed = body.slice(sourceOffset(record, from), sourceOffset(record, to));
   const inserted = edit.existing ? `<${destination}>` : `![${edit.label}](<${destination}>)`;
   return size(savedSource(record)) - size(removed) + size(inserted)
     + extra <= sourceLimit;

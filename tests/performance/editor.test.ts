@@ -3,7 +3,7 @@ import { expect, it } from 'vitest';
 import { EditorState, Extension } from '@codemirror/state';
 import { history } from '@codemirror/commands';
 import { ensureSyntaxTree, syntaxTree } from '@codemirror/language';
-import { documentLanguage } from '../../src/web/document-language';
+import { documentLanguageFor } from '../../src/web/document-language';
 import { footnoteField, footnotes, freshFootnotes } from '../../src/web/footnotes';
 import { collectCachedPreview, collectPreview, livePreview, previewDecorations, previewField, previewItems } from '../../src/web/preview';
 import { headings } from '../../src/web/navigation';
@@ -18,7 +18,7 @@ function fixture(size: number, note: boolean) {
 }
 function create(source: string, route: Route) {
   const extensions: Extension[] = [sourceExtensions(fromSource(source)), history()];
-  if (route !== 'source-record') extensions.push([documentLanguage(), footnoteField]);
+  if (route !== 'source-record') extensions.push([documentLanguageFor(source), footnoteField]);
   if (route.startsWith('live-preview')) extensions.push(livePreview);
   let state = EditorState.create({ doc: source, extensions });
   if (route !== 'source-record') {
@@ -42,12 +42,15 @@ it.skipIf(process.env.MARKDEW_BENCH !== '1')('measures settled editor-state upda
     const started = performance.now(), initial = create(original, route), setupMs = performance.now() - started;
     console.log(JSON.stringify({ bytes, route, setupMs: +setupMs.toFixed(3) }));
     for (const location of ['start', 'middle', 'end'] as const) {
-      const position = location === 'start' ? 30 : location === 'middle' ? Math.floor(bytes / 2) : bytes - 30;
-      let state = initial;
+      // Prefer interior letters so live-preview stays on the indexed local path.
+      const approx = location === 'start' ? 30 : location === 'middle' ? Math.floor(bytes / 2) : bytes - 30;
+      const word = original.indexOf('words', Math.max(0, approx - 64));
+      const position = word >= 0 ? word + 1 : approx;
       const timings: number[] = [], updates: number[] = [], dirtyChecks: number[] = [], outline: number[] = [];
       for (let sample = 0; sample < samples; sample++) {
+        const primed = initial.update({ selection: { anchor: position } }).state;
         const insert = sample % 2 ? 'Q' : 'Z', start = performance.now();
-        state = state.update({ changes: { from: position, to: position + 1, insert }, selection: { anchor: position + 1 } }).state;
+        const state = primed.update({ changes: { from: position, to: position + 1, insert }, selection: { anchor: position + 1 } }).state;
         const updated = performance.now();
         const dirty = savedSource(state.field(sourceField)) !== original;
         const checked = performance.now();

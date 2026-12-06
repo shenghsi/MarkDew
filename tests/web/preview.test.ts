@@ -22,7 +22,7 @@ it('keeps exact source/history through preview, source mode, formula rendering a
   const { editor, compartment } = create(original);
   const source = () => savedSource(editor.state.field(sourceField));
   expect(document.querySelector('.preview-table table')).not.toBeNull();
-  await vi.waitFor(() => expect(document.querySelector('.preview-math svg')).not.toBeNull());
+  await vi.waitFor(() => expect(document.querySelector('.preview-math .katex')).not.toBeNull());
   expect(source()).toBe(original);
   editor.dispatch({ changes: { from: editor.state.doc.length, insert: 'new' } });
   editor.dispatch({ effects: compartment.reconfigure([]) });

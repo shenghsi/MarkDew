@@ -36,7 +36,7 @@ export async function resolveHTMLImages(
       if (imageDestination(src) !== 'local') return;
       const buffer = await read(src, documentPath);
       const bytes = new Uint8Array(buffer);
-      const prepared = prepareImage(bytes);
+      const prepared = await prepareImage(bytes);
       img.setAttribute('src', `data:${prepared.mime};base64,${uint8ArrayToBase64(prepared.bytes)}`);
       changed = true;
     } catch {
@@ -131,7 +131,7 @@ export function mountHTMLFrame(source: string, title: string, measure: () => voi
             if (imageDestination(rawSrc) === 'local') {
               const buffer = await read(rawSrc, options.path);
               const bytes = new Uint8Array(buffer);
-              const prepared = prepareImage(bytes);
+              const prepared = await prepareImage(bytes);
               image.src = `data:${prepared.mime};base64,${uint8ArrayToBase64(prepared.bytes)}`;
             }
           } catch { /* retain original src */ }

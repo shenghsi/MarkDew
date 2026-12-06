@@ -5,7 +5,7 @@ import { ensureSyntaxTree, syntaxTree } from '@codemirror/language';
 import { EditorView, DecorationSet } from '@codemirror/view';
 import { history, undo, redo } from '@codemirror/commands';
 import { documentLanguage } from '../../src/web/document-language';
-import { collectPreview, livePreview, previewDecorations, previewField, previewItems } from '../../src/web/preview';
+import { collectCachedPreview, collectPreview, livePreview, previewDecorations, previewField, previewItems } from '../../src/web/preview';
 import { fromSource, normalize, sourceExtensions, sourceField, savedSource } from '../../src/web/source';
 
 Object.defineProperty(Range.prototype,'getClientRects',{configurable:true,value:()=>[]});
@@ -24,7 +24,13 @@ function compare(actual:DecorationSet,expected:DecorationSet) {
   expect(left.value).toBeNull();expect(right.value).toBeNull();
 }
 function check(state:EditorState) {
-  const plan=state.field(previewField);compare(plan.decorations,previewDecorations(state,collectPreview(state,syntaxTree(state),plan.imageVersion)));
+  const plan=state.field(previewField);
+  // Large documents keep a prefix plan until a view expands them. Compare that
+  // prefix with the same collector the plan used, not a full-document rebuild.
+  const items=plan.mode==='partial'
+    ? collectCachedPreview(state,syntaxTree(state),plan.imageVersion,plan.coveredTo,plan.coveredFrom)
+    : collectPreview(state,syntaxTree(state),plan.imageVersion);
+  compare(plan.decorations,previewDecorations(state,items,plan.mode==='partial'));
 }
 it('keeps complete decorations and current formula and list widget positions after local edits', () => {
   let state=create(stable+'Math $x^2$.\n\n- [ ] Task\n  continuation\n\nEnd');

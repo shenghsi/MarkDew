@@ -1,5 +1,6 @@
 import { EditorState, RangeSet, RangeValue, StateField, Text, Transaction } from '@codemirror/state';
 import { syntaxTree } from '@codemirror/language';
+import { expandPreview } from './preview-effects';
 import { fromMarkdown } from 'mdast-util-from-markdown';
 import { gfmFootnote } from 'micromark-extension-gfm-footnote';
 import { gfmFootnoteFromMarkdown } from 'mdast-util-gfm-footnote';
@@ -15,6 +16,13 @@ interface PlainText extends Span { codeBefore?: Span }
 export interface NoteDefinition extends Span { identifier: string; label: string; number?: number; duplicate: boolean; node: FootnoteDefinition }
 export interface NoteReference extends Span { identifier: string; label: string; number: number }
 export interface Footnotes { bodyFrom: number; definitions: NoteDefinition[]; references: NoteReference[]; plainText: PlainText[]; codeBlocks: Span[] }
+
+// Frontmatter is only legal as the first block. getChild walks every balanced
+// sibling, which is a full-document scan on a 1 MiB note and was on the keystroke path.
+function frontmatterEnd(state: EditorState): number {
+  const first = syntaxTree(state).topNode.firstChild;
+  return first?.name === 'Frontmatter' ? first.to : 0;
+}
 const cache = new WeakMap<Text, Map<number, Footnotes>>();
 // This certifies lexical absence in a complete body, not merely empty note arrays.
 const markerFree = new WeakSet<Footnotes>();
@@ -71,14 +79,32 @@ function indexedModel(fields: Omit<Footnotes, 'plainText'>, ranges: RangeSet<Pla
   return result;
 }
 
+function hasFootnoteMarker(doc: Text, from: number): boolean {
+  // Scan Text chunks instead of materializing the whole body as one string.
+  let pendingBracket = false;
+  for (let iter = doc.iterRange(from, doc.length); !iter.next().done;) {
+    const chunk = iter.value;
+    for (let i = 0; i < chunk.length; i++) {
+      const ch = chunk[i];
+      if (pendingBracket) {
+        if (ch === '^') return true;
+        pendingBracket = ch === '[';
+        continue;
+      }
+      if (ch === '[') pendingBracket = true;
+    }
+  }
+  return false;
+}
+
 function parse(state: EditorState, fresh = false): Footnotes {
-  const bodyFrom = syntaxTree(state).topNode.getChild('Frontmatter')?.to || 0;
+  const bodyFrom = frontmatterEnd(state);
   let entries = cache.get(state.doc);
   const previous = entries?.get(bodyFrom); if (!fresh && previous) return previous;
   const result: Footnotes = { bodyFrom, definitions: [], references: [], plainText: [], codeBlocks: [] };
-  const source = state.doc.sliceString(bodyFrom);
-  const hasMarker = source.includes('[^');
+  const hasMarker = hasFootnoteMarker(state.doc, bodyFrom);
   if (hasMarker) {
+    const source = state.doc.sliceString(bodyFrom);
     const tree = fromMarkdown(source, { extensions: [gfmFootnote(), math()], mdastExtensions: [gfmFootnoteFromMarkdown(), mathFromMarkdown()] });
     const accepted = new Map<string, NoteDefinition>(), calls: { node: Extract<RootContent, { type: 'footnoteReference' }>; from: number; to: number }[] = [];
     function visit(node: Root | RootContent, protectedText = false, codeBefore?: Span) {
@@ -123,7 +149,7 @@ function parse(state: EditorState, fresh = false): Footnotes {
 function retainEmpty(value: Footnotes, transaction: Transaction): Footnotes | undefined {
   if (!markerFree.has(value)) return;
   const state = transaction.state;
-  if ((syntaxTree(state).topNode.getChild('Frontmatter')?.to || 0) !== value.bodyFrom) return;
+  if (frontmatterEnd(state) !== value.bodyFrom) return;
   let introduced = false;
   transaction.changes.iterChanges((_from, _to, from, to) => {
     if (introduced) return;
@@ -151,7 +177,7 @@ function neighbour(state: EditorState, position: number, before: boolean): Span 
 function mapStableSpans(value: Footnotes, transaction: Transaction): Footnotes | undefined {
   const { startState, state, changes } = transaction;
   const index = plainIndexes.get(value)!;
-  if ((syntaxTree(state).topNode.getChild('Frontmatter')?.to || 0) !== value.bodyFrom ||
+  if (frontmatterEnd(state) !== value.bodyFrom ||
     (!index.hasText && !value.codeBlocks.length)) return;
   const edits: { from: number; to: number; insert: string }[] = [];
   changes.iterChanges((from, to, _a, _b, insert) => edits.push({ from, to, insert: insert.toString() }));
@@ -227,7 +253,12 @@ export const footnoteField = StateField.define<Footnotes>({
   create: state => parse(state),
   update(value, transaction) {
     if (transaction.docChanged) return retainEmpty(value, transaction) || mapStableSpans(value, transaction) || parse(transaction.state);
-    return (syntaxTree(transaction.state).topNode.getChild('Frontmatter')?.to || 0) !== value.bodyFrom ? parse(transaction.state) : value;
+    // Preview coverage expansion must not pay footnote/syntax work — first paint
+    // of large Markdown files is on this path.
+    if (transaction.effects.some(effect => effect.is(expandPreview))) return value;
+    const tree = syntaxTree(transaction.state), previous = syntaxTree(transaction.startState);
+    if (tree === previous || tree.length === previous.length) return value;
+    return frontmatterEnd(transaction.state) !== value.bodyFrom ? parse(transaction.state) : value;
   },
 });
 export const freshFootnotes = (state: EditorState) => parse(state, true);

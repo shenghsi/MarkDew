@@ -34,7 +34,7 @@ it('formats headers and cells with nested Markdown, math and captured images wit
   const revoke=vi.fn();vi.stubGlobal('URL',class extends URL {static createObjectURL=vi.fn(()=>'blob:html-cell');static revokeObjectURL=revoke;});
   const original='\uFEFF| <kbd>Enter</kbd> | Plain |\r\n| - | - |\r\n| <span lang="ja">**日本語😀** $x^2$ ![図](image.png)</span> | other |\r\n\r\nEnd\n';
   const {editor,source,table}=create(original);
-  await vi.waitFor(()=>expect(document.querySelector('td span[lang=ja] .table-math svg')).not.toBeNull());
+  await vi.waitFor(()=>expect(document.querySelector('td span[lang=ja] .table-math .katex')).not.toBeNull());
   expect(document.querySelector('th kbd')!.textContent).toBe('Enter');expect(document.querySelector('td strong')!.textContent).toBe('日本語😀');
   expect(invoke).toHaveBeenCalledExactlyOnceWith('read_image',{destination:'image.png',documentPath:'/tmp/writing.md',document:42});
   expect(document.querySelector('td span[lang=ja] img')).not.toBeNull();
@@ -47,7 +47,7 @@ it('keeps unsupported cell source complete and starts no jobs for its images or 
   const original='| A | B |\n| - | - |\n| <svg>**raw** $inside$ ![hidden](old.png)</svg> | <b>$outside$</b> |\n\nEnd';
   const {source,editor}=create(original);
   await vi.waitFor(()=>expect(document.querySelector('td[data-html-ready=error]')).not.toBeNull());
-  await vi.waitFor(()=>expect(document.querySelector('td b svg')).not.toBeNull());
+  await vi.waitFor(()=>expect(document.querySelector('td b .katex')).not.toBeNull());
   expect(document.querySelector('td[data-html-ready=error]')!.textContent).toBe(' <svg>**raw** $inside$ ![hidden](old.png)</svg> ');
   expect(mount).toHaveBeenCalledTimes(1);expect(mount.mock.calls[0][1].formula).toBe('outside');
   expect(invoke).not.toHaveBeenCalled();expect(source()).toBe(original);expect(undoDepth(editor.state)).toBe(0);
@@ -69,7 +69,7 @@ it('retains escaped pipes and padding in fallback cells with optional delimiters
 });
 it('removes forged slot attributes and all authored styles, resource URLs, IDs and actions',async()=>{
   const original='| A |\n| - |\n| <span data-table-math="0" data-table-image="0" class="table-math" id="editor" style="display:none" onclick="bad()" title="authored">kept</span> <a href="https://example.com">link</a> <b>$real$</b> |\n\nEnd';
-  create(original);await vi.waitFor(()=>expect(document.querySelector('td b svg')).not.toBeNull());
+  create(original);await vi.waitFor(()=>expect(document.querySelector('td b .katex')).not.toBeNull());
   const cell=document.querySelector('td')!;
   expect(cell.querySelector('[title=authored]')!.textContent).toBe('kept');
   expect(cell.querySelector('[title=authored]')!.hasAttribute('style')).toBe(false);
@@ -125,7 +125,7 @@ it('discards delayed parsing success and failure after editing, source changes, 
 });
 it('refreshes inactive HTML cells while retaining an active child and composition',async()=>{
   const {editor,table}=create('| A | B |\n| - | - |\n| <b>$x$</b> | words |\n\nEnd');
-  await vi.waitFor(()=>expect(document.querySelector('td b svg')).not.toBeNull());table().begin(1,1);const child=table().child!;
+  await vi.waitFor(()=>expect(document.querySelector('td b .katex')).not.toBeNull());table().begin(1,1);const child=table().child!;
   Object.defineProperty(child,'compositionStarted',{configurable:true,value:true});
   const at=editor.state.doc.toString().indexOf('$x$');editor.dispatch({changes:{from:at,to:at+3,insert:'$y^2$'}});
   await vi.waitFor(()=>expect(document.querySelector('td b .table-math')?.getAttribute('aria-label')).toBe('Formula: y^2'));

@@ -5,7 +5,7 @@ import type { SyntaxNode } from '@lezer/common';
 import { isolateHistory } from '@codemirror/commands';
 import { previewField } from './preview';
 import { tableComposing } from './table';
-import { sourceOffset, restoreSource, sourceField, viewOffset } from './source';
+import { sourceOffset, restoreSource, sourceField, sourceText, viewOffset } from './source';
 import { definitionAt } from './footnotes';
 import { mathFence } from './math-block';
 
@@ -36,18 +36,18 @@ export function listReturnEdit(line: { from: number; to: number; text: string },
 
 export function listReturn(view: EditorView): boolean {
   if (view.compositionStarted || view.state.readOnly || view.state.selection.ranges.length !== 1) return false;
-  const record = view.state.field(sourceField), selection = view.state.selection.main;
+  const record = view.state.field(sourceField), body = sourceText(record), selection = view.state.selection.main;
   const line = view.state.doc.lineAt(selection.from);
   const { from, to, text } = listReturnEdit(line, selection.from, selection.to);
   const after = sourceOffset(record, line.to), before = sourceOffset(record, line.from);
-  const ending = /^(\r\n|\r|\n)/.exec(record.raw.slice(after, after + 2))?.[0]
-    || (record.raw.slice(before - 2, before) === '\r\n' ? '\r\n' : before ? record.raw[before - 1] : '') || '\n';
+  const ending = /^(\r\n|\r|\n)/.exec(body.slice(after, after + 2))?.[0]
+    || (body.slice(before - 2, before) === '\r\n' ? '\r\n' : before ? body[before - 1] : '') || '\n';
   const rawText = text.replace(/\n/g, ending);
   const start = sourceOffset(record, from), end = sourceOffset(record, to);
-  const raw = record.raw.slice(0, start) + rawText + record.raw.slice(end);
+  const raw = body.slice(0, start) + rawText + body.slice(end);
   view.dispatch({ changes: { from, to, insert: text },
     selection: { anchor: viewOffset(raw, start + rawText.length) },
-    effects: restoreSource.of({ ...record, raw }), userEvent: 'input' });
+    effects: restoreSource.of({ bom: record.bom, hasCR: raw.includes('\r'), raw }), userEvent: 'input' });
   return true;
 }
 

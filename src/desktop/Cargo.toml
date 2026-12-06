@@ -38,3 +38,11 @@ objc2-web-kit = { version = "0.3.2", default-features = false, features = ["std"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
+
+# Ship smaller binaries: LTO, one codegen unit, strip symbols.
+# v1.7.26 Linux binary was ~25 MiB unstripped; strip alone drops it to ~17 MiB.
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
+opt-level = 3

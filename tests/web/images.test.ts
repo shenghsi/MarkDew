@@ -111,12 +111,12 @@ it('limits and validates data images and releases their Blob URLs', async () => 
   const dom = document.createElement('span'); document.body.append(dom);
   const data = 'data:image/png;base64,' + btoa(String.fromCharCode(...png));
   const cancel = mountImage(dom, { destination: data, path: '', alt: 'Data', title: '' }, vi.fn());
-  await Promise.resolve(); expect(dom.querySelector('img')!.src).toBe('blob:image-test'); cancel();
+  await vi.waitFor(() => expect(dom.querySelector('img')!.src).toBe('blob:image-test')); cancel();
   expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:image-test');
   for (const destination of ['data:image/jpeg;base64,' + data.split(',')[1], 'data:image/png;base64,***', 'data:image/png;base64,' + 'A'.repeat(Math.ceil(imageLimit / 3) * 4 + 1)]) {
     const failed = document.createElement('span'); document.body.append(failed);
     const dispose = mountImage(failed, { destination, path: '', alt: 'Invalid', title: '' }, vi.fn());
-    await Promise.resolve(); await Promise.resolve(); expect(failed.dataset.ready).toBe('error'); dispose();
+    await vi.waitFor(() => expect(failed.dataset.ready).toBe('error')); dispose();
   }
 });
 it('rejects unsupported schemes and signatures while leaving normal local paths available', () => {

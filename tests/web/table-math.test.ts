@@ -57,11 +57,11 @@ it('matches upstream GFM table formulas through inline contexts, UTF-16, code, e
   expect(escaped.formulas[0].source).toBe('$a\\|b$');
 });
 
-it('renders MathJax fractions and AMS matrices in headers and cells without source or history changes', async () => {
+it('renders math fractions and AMS matrices in headers and cells without source or history changes', async () => {
   const original = '\uFEFF| $x^2$ | Notes |\r\n| - | - |\r\n| $\\frac{a}{b}$ | $\\begin{bmatrix}1&2\\\\3&4\\end{bmatrix}$ |\r\n\r\nEnd\n';
   const { source, editor } = create(original);
-  await vi.waitFor(() => expect(document.querySelectorAll('.table-math svg')).toHaveLength(3));
-  expect(document.querySelector('.table-math path')).not.toBeNull();
+  await vi.waitFor(() => expect(document.querySelectorAll('.table-math .katex')).toHaveLength(3));
+  expect(document.querySelector('.table-math .katex')).not.toBeNull();
   expect(document.querySelector('.table-math [href], .table-math img')).toBeNull();
   expect(source()).toBe(original); expect(undoDepth(editor.state)).toBe(0);
 });
@@ -91,7 +91,7 @@ it('keeps invalid formula source visible and retains adjacent formatting and ima
   const { source, table } = create(original);
   await vi.waitFor(() => expect(document.querySelector('.table-math.preview-error')).not.toBeNull());
   expect(document.querySelector('.table-math.preview-error')!.textContent).toBe('$\\frac{broken$');
-  expect(document.querySelector('.table-math svg')).not.toBeNull();
+  expect(document.querySelector('.table-math .katex')).not.toBeNull();
   expect(document.querySelector('.preview-table strong')!.textContent).toBe('Kept');
   expect(document.querySelector('.table-image img')).not.toBeNull(); expect(source()).toBe(original);
   table().begin(1, 0); expect(table().child!.state.doc.toString()).toContain('$\\frac{broken$');
@@ -100,7 +100,7 @@ it('keeps invalid formula source visible and retains adjacent formatting and ima
 it('edits formula cell source with exact outer Undo and Redo across Source mode', async () => {
   const original = '\uFEFF| A | B |\r\n| - | - |\r\n| $x$ | words |\r\n\r\nEnd\n';
   const { table, editor, source, display } = create(original);
-  await vi.waitFor(() => expect(document.querySelector('.table-math svg')).not.toBeNull());
+  await vi.waitFor(() => expect(document.querySelector('.table-math .katex')).not.toBeNull());
   document.querySelector('.table-math')!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
   const child = table().child!; expect(child.state.doc.toString()).toBe('$x$');
   child.dispatch({ changes: { from: 0, to: child.state.doc.length, insert: '$\\frac{y}{2}$' } });
@@ -108,16 +108,16 @@ it('edits formula cell source with exact outer Undo and Redo across Source mode'
   expect(source()).toBe(changed); expect(undoDepth(editor.state)).toBe(1); expect(undoDepth(child.state)).toBe(0);
   undo(editor); expect(source()).toBe(original); expect(child.state.doc.toString()).toBe('$x$');
   redo(editor); expect(source()).toBe(changed);
-  table().finish(); await vi.waitFor(() => expect(document.querySelector('.table-math svg')).not.toBeNull());
+  table().finish(); await vi.waitFor(() => expect(document.querySelector('.table-math .katex')).not.toBeNull());
   editor.dispatch({ effects: display.reconfigure([]) }); undo(editor); expect(source()).toBe(original);
   redo(editor); expect(source()).toBe(changed); editor.dispatch({ effects: display.reconfigure(livePreview) });
-  await vi.waitFor(() => expect(document.querySelector('.table-math svg')).not.toBeNull());
+  await vi.waitFor(() => expect(document.querySelector('.table-math .katex')).not.toBeNull());
 });
 
 it('updates inactive formulas without replacing an active composing cell editor', async () => {
   const original = '| A | B |\n| - | - |\n| $x$ | words |\n\nEnd';
   const { editor, table, source } = create(original);
-  await vi.waitFor(() => expect(document.querySelector('.table-math svg')).not.toBeNull());
+  await vi.waitFor(() => expect(document.querySelector('.table-math .katex')).not.toBeNull());
   table().begin(1, 1); const child = table().child!;
   Object.defineProperty(child, 'compositionStarted', { configurable: true, value: true });
   const at = editor.state.doc.toString().indexOf('$x$');

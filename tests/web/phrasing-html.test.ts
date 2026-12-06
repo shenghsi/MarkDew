@@ -38,12 +38,12 @@ function checkDecorations(editor: EditorView) {
   }
   expect(actual.value).toBeNull(); expect(expected.value).toBeNull();
 }
-it('renders nested HTML and Markdown with MathJax and captured images without source or history edits', async () => {
+it('renders nested HTML and Markdown with math and captured images without source or history edits', async () => {
   vi.mocked(invoke).mockResolvedValue(rasterHeader('png', 1, 1).buffer);
   const revoke = vi.fn(); vi.stubGlobal('URL', class extends URL { static createObjectURL = () => 'blob:phrasing'; static revokeObjectURL = revoke; });
   const original = '\uFEFFText **<span lang="ja">日本語😀 $\\frac{1}{2}$ ![図][asset]</span>**.\r\n\r\n[asset]: image.png "Caption"\r\n\rEnd\n';
   const { editor, source } = create(original);
-  await vi.waitFor(() => expect(document.querySelector('.preview-inline-html strong span[lang=ja] svg')).not.toBeNull());
+  await vi.waitFor(() => expect(document.querySelector('.preview-inline-html strong span[lang=ja] .katex')).not.toBeNull());
   expect(document.querySelector('.preview-inline-html img')!.getAttribute('alt')).toBe('図');
   expect(invoke).toHaveBeenCalledExactlyOnceWith('read_image', { destination: 'image.png', documentPath: '/tmp/document.md', document: 42 });
   expect(document.querySelector('.preview-inline-html iframe')).toBeNull(); expect(source()).toBe(original); expect(undoDepth(editor.state)).toBe(0);
@@ -142,7 +142,7 @@ it('renders multiline quote and nested-list paragraphs from the full body tree w
   const original = '\uFEFF---\r\ntitle: containers\r\n---\r\n\r\nFirst[^other].\r\n\r\n> > # Head <kbd>Enter</kbd>\r\n> >\r\n> > Use <span lang="ja">日本語😀\r\n> > **continued** $\\frac{1}{2}$ ![図][asset] note[^日本語]</span>.\r\n> >\r\n> > Uncovered quote.\r\n\r\n- Outer\r\n  - Use <b>first\r\n    **continued** $y^2$</b>.\r\n\r\n[asset]: image.png\r\n\r\n[^other]: Other\r\n\r\n[^日本語]: Note\r\n\rEnd\n';
   const { editor, source, display } = create(original);
   await vi.waitFor(() => expect(document.querySelectorAll('.preview-inline-html[data-ready=true]')).toHaveLength(3));
-  await vi.waitFor(() => expect(document.querySelectorAll('.preview-inline-html svg')).toHaveLength(2));
+  await vi.waitFor(() => expect(document.querySelectorAll('.preview-inline-html .katex')).toHaveLength(2));
   const quote = document.querySelector<HTMLElement>('.preview-inline-html p span[lang=ja]')!.closest<HTMLElement>('.preview-inline-html')!;
   expect(quote.style.getPropertyValue('--quote-depth')).toBe('2'); expect(quote.classList.contains('md-quote')).toBe(true);
   expect(quote.textContent).toContain('continued'); expect(quote.textContent).not.toContain('>'); expect(quote.querySelector('sup')!.textContent).toBe('2');
@@ -243,7 +243,7 @@ it('owns list markers once, retains loose paragraphs, and reveals owner source t
 it('renders task HTML with one checkbox and one-character history patches, retaining input guards and fallback', async () => {
   const original = '\uFEFF- [ ] 日本語 <b>first\r\n  **continued** $x^2$</b>.\r\n- [X] Styled <span style="color:red">text</span>.\r\n\r\nEnd\n';
   const { editor, source } = create(original);
-  await vi.waitFor(() => expect(document.querySelector('.preview-list-paragraph[data-ready=true] svg')).not.toBeNull());
+  await vi.waitFor(() => expect(document.querySelector('.preview-list-paragraph[data-ready=true] .katex')).not.toBeNull());
   await vi.waitFor(() => expect(document.querySelector('.preview-list-paragraph[data-ready=isolated] iframe')).not.toBeNull());
   expect(document.querySelectorAll('.md-task-toggle')).toHaveLength(2); expect(document.querySelector('.md-list-marker')).toBeNull();
   expect(document.querySelector('.preview-inline-html-body b strong')!.textContent).toBe('continued');

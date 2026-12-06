@@ -11,7 +11,9 @@ export class RecoveryQueue {
   private maximumTimer?: ReturnType<typeof setTimeout>;
   constructor(private revision: number, private write: Write, private failure: (error: unknown) => void) {}
   update(capture: RecoveryCapture) {
-    this.pending = { ...capture };
+    // Keep the object intact so a capture can read the document when the
+    // checkpoint actually writes, not on every keystroke.
+    this.pending = capture;
     if (this.timer) clearTimeout(this.timer);
     this.timer = setTimeout(() => { this.timer = undefined; void this.flush().catch(this.failure); }, 500);
     this.maximumTimer ??= setTimeout(() => { this.maximumTimer = undefined; void this.flush().catch(this.failure); }, 2000);

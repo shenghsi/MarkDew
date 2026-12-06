@@ -74,7 +74,7 @@ export function imageDrops(view: EditorView, options: Options) {
           const bytes = new Uint8Array(await read(destination.replace(/\|/g, '%7C'), documentPath, documentID));
           if (!current() || !geometryCurrent() || !plan.current()) { reject('The document or view changed. Drop the image again.'); return; }
           if (!bytes.length || bytes.length > imageLimit) throw new Error('The image exceeds the 8 MiB limit.');
-          prepareImage(bytes);
+          await prepareImage(bytes);
           const finalScale = await options.scale();
           if (!current() || !geometryCurrent() || !plan.current() || finalScale !== scale) { reject('The document or view changed. Drop the image again.'); return; }
           const reason = guard() || plan.guard(); if (reason) { reject(reason); return; }
@@ -119,7 +119,7 @@ export function imageDrops(view: EditorView, options: Options) {
         const bytes = new Uint8Array(await read(destination, documentPath, documentID));
         if (!current() || !geometryCurrent()) { reject('The document or view changed. Drop the image again.'); return; }
         if (!bytes.length || bytes.length > imageLimit) throw new Error('The image exceeds the 8 MiB limit.');
-        prepareImage(bytes);
+        await prepareImage(bytes);
         const finalScale = await options.scale();
         if (!current() || !geometryCurrent() || finalScale !== scale) { reject('The document or view changed. Drop the image again.'); return; }
         const reason = guard(); if (reason) { reject(reason); return; }

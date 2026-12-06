@@ -1,6 +1,6 @@
 import { EditorState } from '@codemirror/state';
 import { ensureSyntaxTree, LanguageDescription } from '@codemirror/language';
-import { languages } from '@codemirror/language-data';
+import { codeLanguages } from './document-language';
 import { classHighlighter, highlightTree } from '@lezer/highlight';
 import { fromMarkdown } from 'mdast-util-from-markdown';
 import { gfm } from 'micromark-extension-gfm';
@@ -165,7 +165,7 @@ export function printView(snapshot: PrintSnapshot, renderers: Renderers = defaul
       const work = (async () => {
         if (entry.kind === 'code') {
           const pre = document.createElement('pre'), code = document.createElement('code'); pre.append(code);
-          const language = LanguageDescription.matchLanguageName(languages, entry.language!.split(/\s/)[0], false);
+          const language = LanguageDescription.matchLanguageName(codeLanguages, entry.language!.split(/\s/)[0], false);
           if (language) {
             const support = await language.load(); if (!current()) return;
             let position = 0;

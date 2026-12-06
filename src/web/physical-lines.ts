@@ -1,21 +1,14 @@
 import { Text } from '@codemirror/state';
 
-// One normalized snapshot per construction call. Neither the snapshot nor its
-// last-line cache belongs in an editor plan or a persistent cache.
+// Line queries go through CodeMirror's Text index. Do not materialize the
+// whole document as one string — that copied every 1 MiB preview rebuild and
+// dominated first-paint / edit CPU and memory.
 export function physicalLines(doc: Text) {
-  let source: string | undefined, current: { readonly from: number; readonly to: number } | undefined;
-  const text = () => source ??= doc.toString();
   return {
     lineAt(position: number): { readonly from: number; readonly to: number } {
-      if (!Number.isInteger(position) || position < 0 || position > doc.length) {
-        const { from, to } = doc.lineAt(position); return { from, to };
-      }
-      if (current && position >= current.from && position <= current.to) return current;
-      const source = text();
-      const from = position === 0 ? 0 : source.lastIndexOf('\n', position - 1) + 1;
-      const newline = source.indexOf('\n', position), to = newline < 0 ? source.length : newline;
-      return current = { from, to };
+      const { from, to } = doc.lineAt(position);
+      return { from, to };
     },
-    slice: (from: number, to: number): string => text().slice(from, to),
+    slice: (from: number, to: number): string => doc.sliceString(from, to),
   };
 }

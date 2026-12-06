@@ -41,8 +41,8 @@ it('renders a complete immutable document, GFM, metadata and highlighted code wi
 it('renders bundled math in body and footnotes and preserves note resource restrictions', async () => {
   const projection = create(snapshot('Formula $x^2$. Note[^one].\n\n$$\n\\frac{1}{2}\n$$\n\n```math\nx^3\n```\n\n```latex\nx^4\n```\n\n[^one]: Math $y^2$, ![ALT](local.png), <b>literal</b>, [link](https://example.com), [^nested].\n'));
   expect(await projection.ready).toEqual([]);
-  expect(projection.element.querySelectorAll('mjx-container')).toHaveLength(5);
-  expect(projection.element.querySelectorAll('svg path').length).toBeGreaterThan(0);
+  expect(projection.element.querySelectorAll('.katex')).toHaveLength(5);
+  expect(projection.element.querySelectorAll('.katex-html').length).toBeGreaterThan(0);
   expect(projection.element.textContent).toContain('ALT'); expect(projection.element.textContent).toContain('<b>');
   expect(projection.element.textContent).toContain('[^nested]');
   expect(projection.element.querySelector('iframe, img, [href], [src], form, button')).toBeNull();
@@ -64,7 +64,7 @@ it('formats inline HTML around Markdown and math without changing exact source o
   expect(await projection.ready).toEqual([]);
   expect(projection.element.querySelector('kbd')!.textContent).toBe('Enter');
   expect(projection.element.querySelector('span[lang=ja] strong')!.textContent).toBe('日本語');
-  expect(projection.element.querySelector('span[lang=ja] mjx-container')).not.toBeNull();
+  expect(projection.element.querySelector('span[lang=ja] .katex')).not.toBeNull();
   expect(projection.element.querySelector('sub')!.textContent).toBe('2');
   expect(projection.element.querySelector('br')).not.toBeNull();
   expect(projection.element.querySelector('iframe')).toBeNull();
@@ -141,7 +141,7 @@ it('formats inline HTML in headings, table cells and list items while keeping no
   expect(tasks).toHaveLength(2); expect(tasks[0].checked).toBe(true); expect(tasks[1].checked).toBe(false);
   expect(Array.from(tasks).every(task => task.disabled)).toBe(true);
   expect(projection.element.querySelector('th sup')!.textContent).toBe('1');
-  expect(projection.element.querySelector('td b mjx-container')).not.toBeNull();
+  expect(projection.element.querySelector('td b .katex')).not.toBeNull();
   expect(projection.element.textContent).toContain('<kbd>literal</kbd>');
 });
 it('removes authored slot attributes, styles, IDs, events and link actions before renderer publication', async () => {

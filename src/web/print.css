@@ -19,7 +19,7 @@
 .print-paper tr { break-inside: avoid; }
 .print-paper img, .print-paper svg { max-width: 100%; height: auto; }
 .print-paper .print-image { display: inline-block; max-width: 100%; }
-.print-paper .print-math:has(mjx-container[display="true"]), .print-paper .print-diagram { text-align: center; margin: 16px 0; }
+.print-paper .print-math:has(.katex-display), .print-paper .print-diagram { text-align: center; margin: 16px 0; }
 .print-paper .print-html iframe { border: 0; width: 100%; height: 400px; background: white; }
 .print-paper .print-error { white-space: pre-wrap; border: 1px solid #b22; padding: 8px; color: #9c2929; }
 .print-paper .tok-keyword, .print-paper .tok-operator, .print-paper .tok-typeName { color: #853e91; }

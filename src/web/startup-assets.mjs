@@ -18,8 +18,8 @@ export function verifyStartupAssets(bundle) {
     walk(entries[0]); return seen;
   }
   const staticChunks = visit(false), reachable = visit(true);
-  const deferredOnly = path => /\/src\/web\/(print-view|inline-html|png-export)\.ts$/.test(path)
-    || /\/node_modules\/(hast-util-raw|html-to-image)\//.test(path);
+  const deferredOnly = path => /\/src\/web\/(print-view|inline-html|png-export|svg-image|html-frame-export|diff-view|conflict-view|pandoc-exchange)\.ts$/.test(path)
+    || /\/node_modules\/(hast-util-raw|html-to-image|css-tree|pele)\//.test(path);
   for (const chunk of staticChunks) for (const path of Object.keys(chunk.modules)) {
     if (deferredOnly(path.replaceAll('\\', '/'))) throw new Error(`Deferred dependency enters startup: ${path}`);
   }
