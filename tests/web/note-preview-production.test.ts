@@ -4,7 +4,7 @@ import { Compartment, EditorSelection, EditorState, StateEffect, Transaction } f
 import { ensureSyntaxTree, syntaxTree } from '@codemirror/language';
 import { history, isolateHistory, undo, undoDepth, redo } from '@codemirror/commands';
 import { documentLanguage } from '../../src/web/document-language';
-import { collectPreview, previewDecorations } from '../../src/web/preview';
+import { collectCachedPreview, collectPreview, previewDecorations } from '../../src/web/preview';
 import { footnotes, freshFootnotes } from '../../src/web/footnotes';
 import { imagePath, setImagePath } from '../../src/web/images';
 import { fromSource, normalize, savedSource, sourceExtensions, sourceField } from '../../src/web/source';
@@ -21,7 +21,11 @@ function setup(source: string, anchor?: number) {
 function check(state: EditorState) {
   expect(footnotes(state)).toEqual(freshFootnotes(state));
   expect(previewItems(state).map(item => JSON.stringify(item)).sort()).toEqual(collectPreview(state, syntaxTree(state)).map(item => JSON.stringify(item)).sort());
-  const actual = state.field(notePreviewField).decorations.iter(), expected = previewDecorations(state, collectPreview(state, syntaxTree(state))).iter();
+  const plan = state.field(notePreviewField);
+  const items = plan.mode === 'partial'
+    ? collectCachedPreview(state, syntaxTree(state), plan.imageVersion, plan.coveredTo, plan.coveredFrom)
+    : collectPreview(state, syntaxTree(state));
+  const actual = plan.decorations.iter(), expected = previewDecorations(state, items).iter();
   let equal = true;
   while (actual.value && expected.value) {
     equal = equal && actual.from === expected.from && actual.to === expected.to && actual.value.eq(expected.value);

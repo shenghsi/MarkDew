@@ -35,7 +35,11 @@ it('matches legacy multi-change source patches and retains cached records throug
       transaction.changes.iterChanges((from,to,_a,_b,text) => patches.push({ from: legacyOffset(before.raw,from), to: legacyOffset(before.raw,to), text: text.toString().replace(/\n/g,lineEnding(before.raw)) }));
       let expected = before.raw;
       for (const patch of patches.reverse()) expected = expected.slice(0,patch.from) + patch.text + expected.slice(patch.to);
-      state = transaction.state; expect(state.field(sourceField).raw).toBe(expected);
+      state = transaction.state;
+      const current = state.field(sourceField);
+      // LF files keep the editor text tree. CR files keep the patched raw string.
+      expect(savedSource(current)).toBe('\uFEFF' + expected);
+      if (current.hasCR) expect(current.raw).toBe(expected);
       expect(normalize(expected)).toBe(state.doc.toString());
       const changed = state.field(sourceField);
       expect(undo(target)).toBe(true); expect(state.field(sourceField)).toBe(before); expect(savedSource(state.field(sourceField))).toBe(original);

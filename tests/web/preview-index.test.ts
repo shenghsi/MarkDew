@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { Compartment, EditorState } from '@codemirror/state';
 import { ensureSyntaxTree, syntaxTree, syntaxTreeAvailable } from '@codemirror/language';
 import { history, redo, undo } from '@codemirror/commands';
@@ -17,7 +17,11 @@ function create(source: string, anchor = 3) {
     configuration.of(EditorState.tabSize.of(4))
   ] });
   expect(ensureSyntaxTree(state, state.doc.length, 10000)).not.toBeNull();
-  return state.update({}).state;
+  // The language field adopts that tree with a 20 ms budget. A parallel
+  // suite must not spend the budget on OS preemption.
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now());
+  try { return state.update({}).state; }
+  finally { clock.mockRestore(); }
 }
 function check(state: EditorState, source: string) {
   expect(savedSource(state.field(sourceField))).toBe(source);

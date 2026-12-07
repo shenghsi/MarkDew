@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { expect, it, vi } from 'vitest';
+import { beforeAll, expect, it, vi } from 'vitest';
 import { EditorState, Transaction } from '@codemirror/state';
 import { ensureSyntaxTree, syntaxTree, getIndentation, foldable, language } from '@codemirror/language';
 import { CompletionContext } from '@codemirror/autocomplete';
@@ -7,7 +7,7 @@ import { history, isolateHistory, undo, redo, undoDepth } from '@codemirror/comm
 import { languages } from '@codemirror/language-data';
 import { classHighlighter, highlightTree } from '@lezer/highlight';
 import { Parser, TreeFragment, Tree, NodeProp } from '@lezer/common';
-import { documentLanguage } from '../../src/web/document-language';
+import { codeLanguages, documentLanguage } from '../../src/web/document-language';
 import { fromSource, normalize, sourceExtensions, sourceField, savedSource } from '../../src/web/source';
 import { collectPreview, previewDecorations } from '../performance/experiments/point-comparison/static-preview';
 import { PackageParserSelector, selectedDocumentLanguage, selectParser } from '../performance/experiments/point-comparison/document-language';
@@ -38,6 +38,15 @@ function services(value: EditorState) {
     [-1, 0, 1].map(side => ['commentTokens', 'indentOnInput', 'wordChars', 'closeBrackets', 'autocomplete']
       .map(key => clean(value.languageDataAt(key, pos, side as -1 | 0 | 1)))));
 }
+beforeAll(async () => {
+  // Production and the experiment each own a JavaScript description. Load both
+  // before compare, so a fence uses the same highlighter and completion source.
+  await Promise.all([
+    languages.find(item => item.name === 'JavaScript')!.load(),
+    codeLanguages.find(item => item.name === 'JavaScript')!.load(),
+  ]);
+});
+
 function equivalent(candidate: EditorState, original: EditorState) {
   expect(nodes(syntaxTree(candidate))).toEqual(nodes(syntaxTree(original)));
   expect(highlights(syntaxTree(candidate))).toEqual(highlights(syntaxTree(original)));
@@ -56,7 +65,6 @@ function equivalent(candidate: EditorState, original: EditorState) {
 }
 
 it('retains package parsing, highlighting, services and full preview across prefix and resource fixtures', async () => {
-  await languages.find(language => language.name === 'JavaScript')!.load();
   const fixtures = ['', '-', '--', '---', '---\n', '---\ntitle: x\n# Hidden', '---\n---\n# Body',
     '---\na: x\n...\n# Hidden', '---\na: x\n---   \n# Hidden', '\n---\na: x\n---\n# Body',
     ' ---\na: x\n---\n# Body', '\t---\nx: y\n---\n# Body', '\uFEFF---\r\ntitle: 日本語\r---\n# Body\rEnd',

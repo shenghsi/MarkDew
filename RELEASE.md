@@ -1,7 +1,8 @@
-# MarkDew v1.7.27
+# MarkDew v1.7.28
 
 ## What is new
 
+- Fixed: Live preview of a large document becomes complete when parsing is finished. A caret move in a document with footnotes keeps the footnote formatting. An edit next to a character such as 𠀀 stays a local edit.
 - Faster editing in large documents. Live preview formats the text around the viewport, and a letter edit no longer reparses the whole file.
 - Faster startup and a smaller download. Math formulas render with KaTeX. Compare, file conflicts, and Pandoc import/export load when you use them.
 - Fixed: on Linux with an NVIDIA driver, editor scrolling no longer deadlocks in the WebKit DMA-BUF renderer.

@@ -1044,6 +1044,9 @@ export const previewField = StateField.define<Plan>({
       // full 1 MiB parse before decorating was the dominant open-render cost.
       const readyFor = sliding ? next : expand || transaction.docChanged ? Math.max(next, partial.coveredTo || firstPaintWindow) : docLength;
       const ready = syntaxTreeAvailable(transaction.state, readyFor);
+      // A tree that already spans the document is complete even when the
+      // parser context has not flipped its done flag yet.
+      const parsedThrough = tree.length >= docLength;
       const stay = (coveredFrom: number, coveredTo: number) => ({
         mode: 'partial' as const, tree, items: partial.items, decorations: partial.decorations,
         imagePath: path, imageVersion, coveredFrom, coveredTo,
@@ -1051,7 +1054,7 @@ export const previewField = StateField.define<Plan>({
       // Stay empty while the needed prefix is unpublished, and across the
       // transaction that first installs live preview, so the first painted
       // frame does not pay Markdown decoration cost.
-      if ((!ready && !transaction.docChanged) || (ready && transaction.reconfigured && !transaction.docChanged && !expand && !transaction.selection)) {
+      if ((!ready && !parsedThrough && !transaction.docChanged) || (ready && transaction.reconfigured && !transaction.docChanged && !expand && !transaction.selection)) {
         return stay(partial.coveredFrom, partial.coveredTo);
       }
       // Edits rebuild the current viewport slice. Positions move with the change,
@@ -1084,9 +1087,9 @@ export const previewField = StateField.define<Plan>({
       // then would freeze the window on the parsed prefix and leave the rest
       // raw until the idle parser catches up.
       const quiet = !transaction.selection && !pathChanged && !activeChanged && transaction.effects.length === 0;
-      if (quiet && syntaxTreeAvailable(transaction.state, docLength)) {
+      if (quiet && (syntaxTreeAvailable(transaction.state, docLength) || parsedThrough)) {
         const items = collectCachedPreview(transaction.state, tree, imageVersion);
-        return { mode: 'full', tree, items, ...fullDecorations(transaction.state, items, false),
+        return { mode: 'full', tree, items, ...fullDecorations(transaction.state, items, true),
           imagePath: path, imageVersion };
       }
       if (transaction.selection || activeChanged || pathChanged) {
@@ -1150,9 +1153,10 @@ export const previewField = StateField.define<Plan>({
     }
     const items = transaction.docChanged || tree !== plan.tree || pathChanged || activeChanged || plan.mode === 'indexed'
       ? collectCachedPreview(transaction.state, tree, imageVersion) : plan.items;
-    // Parse progress and selection-driven full rebuilds paint first; the local
-    // edit index attaches on the next quiet update. Doc edits still build it.
-    return { mode: 'full', tree, items, ...fullDecorations(transaction.state, items, transaction.docChanged),
+    // Parse progress paints first. A note-aware plan keeps its ordinary index
+    // across the selection that leaves indexed mode. Other selection rebuilds
+    // attach the local-edit index on the next quiet update. Doc edits build it.
+    return { mode: 'full', tree, items, ...fullDecorations(transaction.state, items, transaction.docChanged || !!plan.noteAware),
       imagePath: path, imageVersion };
   },
   provide: field => EditorView.decorations.from(field, plan => plan.decorations),

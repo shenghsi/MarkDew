@@ -87,7 +87,8 @@ function wordText(text: string) {
   return asciiWord(text) || wordPattern.test(text);
 }
 function wordChar(text: string) {
-  return text.length === 1 && (asciiWord(text) || wordCharPattern.test(text));
+  // One Unicode scalar, including a surrogate pair such as U+20000.
+  return wordCharPattern.test(text);
 }
 function edgeChar(text: string, last: boolean) {
   if (!text) return '';
