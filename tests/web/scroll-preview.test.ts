@@ -93,3 +93,22 @@ it('does not treat a short syntax tree as fully formatted', () => {
   expect(plan.mode).toBe('partial');
   if (plan.mode === 'partial') expect(plan.coveredTo).toBeLessThanOrEqual(syntaxTree(state).length);
 });
+
+it('does not ping-pong or loop on end-of-document empty viewport or wide viewports', () => {
+  const doc = 56_903;
+  // When scrolling to the bottom collapses table heights so viewport becomes [doc, doc],
+  // coverage that already includes the bottom must stay put instead of resetting to 0..2048.
+  expect(previewScrollTarget(doc, doc, doc, 28_152, doc)).toBeNull();
+  // If the bottom is not covered yet, target the end of the document, not byte 0.
+  const endTarget = previewScrollTarget(doc, doc, doc, 0, 2_048);
+  expect(endTarget).not.toBeNull();
+  expect(endTarget!.until).toBe(doc);
+  expect(endTarget!.from).toBeGreaterThan(0);
+  expect(previewScrollTarget(doc, doc, doc, endTarget!.from, endTarget!.until)).toBeNull();
+
+  // A viewport wider than half of scrollWindowMax must still reach a fixed point in one step.
+  const bigDoc = 400_000;
+  const wide = previewScrollTarget(bigDoc, 100_000, 150_000, 0, 2_048);
+  expect(wide).not.toBeNull();
+  expect(previewScrollTarget(bigDoc, 100_000, 150_000, wide!.from, wide!.until)).toBeNull();
+});

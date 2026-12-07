@@ -57,9 +57,12 @@ const paintGrowth = 4;
 export function previewScrollTarget(docLength: number, viewFrom: number, viewTo: number,
   coveredFrom: number, coveredTo: number): { from: number; until: number } | null {
   if (viewTo <= viewFrom) {
-    const until = Math.min(docLength, firstPaintWindow);
-    if (coveredFrom === 0 && coveredTo >= until) return null;
-    return { from: 0, until };
+    if (viewFrom === 0) {
+      const until = Math.min(docLength, firstPaintWindow);
+      if (coveredFrom === 0 && coveredTo >= until) return null;
+      return { from: 0, until };
+    }
+    if (coveredTo > coveredFrom && coveredFrom <= viewFrom && coveredTo >= viewFrom) return null;
   }
   const span = Math.max(viewTo - viewFrom, 1);
   const lead = Math.max(viewportMargin, span);
@@ -72,9 +75,8 @@ export function previewScrollTarget(docLength: number, viewFrom: number, viewTo:
   }
   from = Math.min(from, viewFrom);
   until = Math.max(until, Math.min(docLength, viewTo));
-  const slack = Math.floor(lead / 2);
-  const safeFrom = Math.max(0, viewFrom - slack);
-  const safeTo = Math.min(docLength, viewTo + slack);
+  const safeFrom = Math.max(0, viewFrom - Math.floor((viewFrom - from) / 2));
+  const safeTo = Math.min(docLength, viewTo + Math.floor((until - viewTo) / 2));
   if (coveredTo > coveredFrom && coveredFrom <= safeFrom && coveredTo >= safeTo) return null;
   return { from, until };
 }
@@ -1203,9 +1205,11 @@ const expandPartialPreview = ViewPlugin.fromClass(class {
   constructor(view: EditorView) { this.schedule(view, false); }
   update(update: ViewUpdate) {
     if (update.docChanged && !update.viewportChanged) return;
-    // Scroll must format the new text before paint. The opening frame stays on
-    // the next animation frame so the first paint is not the whole window.
-    this.schedule(update.view, update.viewportChanged || update.geometryChanged);
+    // Scroll must format the new text before paint. The opening frame and any
+    // follow-up triggered by our own expandPreview transaction yield to rAF so
+    // layout shifts can never starve the browser event loop.
+    const ownExpand = update.transactions.some(tr => tr.effects.some(effect => effect.is(expandPreview)));
+    this.schedule(update.view, !ownExpand && update.viewportChanged);
   }
   destroy() { if (this.frame) cancelAnimationFrame(this.frame); }
   schedule(view: EditorView, immediate: boolean) {
