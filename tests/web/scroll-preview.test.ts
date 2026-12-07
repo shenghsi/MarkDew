@@ -3,7 +3,7 @@ import { expect, it } from 'vitest';
 import { EditorState } from '@codemirror/state';
 import { ensureSyntaxTree, syntaxTree } from '@codemirror/language';
 import { documentLanguageFor } from '../../src/web/document-language';
-import { livePreview, previewField, previewScrollTarget } from '../../src/web/preview';
+import { collectCachedPreview, livePreview, previewField, previewScrollTarget } from '../../src/web/preview';
 import { expandPreview } from '../../src/web/preview-effects';
 
 function ranges(state: EditorState) {
@@ -111,4 +111,16 @@ it('does not ping-pong or loop on end-of-document empty viewport or wide viewpor
   const wide = previewScrollTarget(bigDoc, 100_000, 150_000, 0, 2_048);
   expect(wide).not.toBeNull();
   expect(previewScrollTarget(bigDoc, 100_000, 150_000, wide!.from, wide!.until)).toBeNull();
+});
+
+it('collects Markdown blocks after a slice boundary that lands inside an HTMLBlock', () => {
+  const html = '<table>' + '<tr><td><p>Cell content inside HTML table</p></td></tr>'.repeat(40) + '</table>';
+  const tail = '\n\n## Following Heading\n\n**Bold text** after HTML block.\n';
+  const source = '# Top\n\n' + html + tail;
+  const state = EditorState.create({ doc: source, extensions: [documentLanguageFor(source)] });
+  const tree = ensureSyntaxTree(state, state.doc.length, 5000)!;
+  const insideHtml = source.indexOf('Cell content') + 500;
+  const items = collectCachedPreview(state, tree, 0, source.length, insideHtml);
+  expect(items.some(item => item.className === 'md-heading md-h2')).toBe(true);
+  expect(items.some(item => item.className === 'md-strong')).toBe(true);
 });

@@ -721,12 +721,15 @@ function shiftItem(item: Item, offset: number): Item {
 function windowBlocks(tree: Tree, start: number, limit: number): SyntaxNode[] | null {
   if (tree.length <= 0) return [];
   const nodes: SyntaxNode[] = [];
-  let node = tree.resolveInner(Math.min(Math.max(start, 0), tree.length - 1), 1);
-  while (node.parent && node.parent.name !== 'Document') node = node.parent;
-  if (node.name === 'Document') node = node.firstChild!;
+  // Stay in the outer Markdown tree: resolveInner enters mounted HTML/code trees
+  // (whose root can also be named Document), stranding sibling traversal inside them.
+  const pos = Math.min(Math.max(start, 0), tree.length - 1);
+  let node: SyntaxNode | null = tree.resolve(pos, 1);
+  while (node.parent && node.parent.parent) node = node.parent;
+  if (!node.parent) node = tree.topNode.childAfter(pos);
   if (!node) return [];
   while (node.prevSibling && node.prevSibling.to > start) node = node.prevSibling;
-  for (; node && node.from < limit; node = node.nextSibling!) {
+  for (; node && node.from < limit; node = node.nextSibling) {
     if (node.to <= start) continue;
     // A balancing group is not one block. Refuse it so the caller can walk children.
     if (!node.tree || node.tree.length !== node.to - node.from || node.name === '') return null;
