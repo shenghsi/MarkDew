@@ -1,7 +1,11 @@
-# MarkDew v1.7.26
+# MarkDew v1.7.27
 
 ## What is new
 
+- Faster editing in large documents. Live preview formats the text around the viewport, and a letter edit no longer reparses the whole file.
+- Faster startup and a smaller download. Math formulas render with KaTeX. Compare, file conflicts, and Pandoc import/export load when you use them.
+- Fixed: on Linux with an NVIDIA driver, editor scrolling no longer deadlocks in the WebKit DMA-BUF renderer.
+- Fixed: scrolling a large document no longer loops between two preview windows, and an HTML block split by the preview window keeps its formatting.
 - Fixed: removed the unimplemented Spell check option from Editor settings; fixed Restore Default Settings to reset all preferences, Startup Sidebar preference syncing, the System theme active button highlight, and live language switching across all Settings panels.
 - Fixed: Back and Forward navigation in Read Mode now reliably restores each file's exact previous scroll location using native CodeMirror scroll snapshots and without post-load decoration resets.
 - New: added **Editor** preferences (Line numbers in Source mode, Spell check, Continue lists on Enter, and Tab indents list items) and reorganized **Markdown** settings (Tables, Code Blocks, and Mermaid Diagrams) and **Appearance** settings (Theme, Line Width, Writing Size, Body text size, and Text font) cleanly across all categories.
