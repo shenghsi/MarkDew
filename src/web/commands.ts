@@ -5,7 +5,7 @@ import type { SyntaxNode } from '@lezer/common';
 import { isolateHistory } from '@codemirror/commands';
 import { previewField } from './preview';
 import { tableComposing } from './table';
-import { sourceOffset, restoreSource, sourceField, sourceText, viewOffset } from './source';
+import { sourceOffset, restoreSource, sourceField, sourceText } from './source';
 import { definitionAt } from './footnotes';
 import { mathFence } from './math-block';
 
@@ -42,11 +42,13 @@ export function listReturn(view: EditorView): boolean {
   const after = sourceOffset(record, line.to), before = sourceOffset(record, line.from);
   const ending = /^(\r\n|\r|\n)/.exec(body.slice(after, after + 2))?.[0]
     || (body.slice(before - 2, before) === '\r\n' ? '\r\n' : before ? body[before - 1] : '') || '\n';
-  const rawText = text.replace(/\n/g, ending);
   const start = sourceOffset(record, from), end = sourceOffset(record, to);
+  const joinsPreviousBreak = ending === '\n' && text.startsWith('\n') && body[start - 1] === '\r';
+  const joinsNextBreak = ending === '\r' && text.endsWith('\n') && body[end] === '\n';
+  const rawText = text.replace(/\n/g, joinsPreviousBreak || joinsNextBreak ? '\r\n' : ending);
   const raw = body.slice(0, start) + rawText + body.slice(end);
   view.dispatch({ changes: { from, to, insert: text },
-    selection: { anchor: viewOffset(raw, start + rawText.length) },
+    selection: { anchor: from + text.length },
     effects: restoreSource.of({ bom: record.bom, hasCR: raw.includes('\r'), raw }), userEvent: 'input' });
   return true;
 }

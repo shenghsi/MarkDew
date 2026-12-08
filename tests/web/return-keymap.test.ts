@@ -19,5 +19,18 @@ it('routes actual Enter through the guarded command instead of the package high-
   expect(savedSource(view.state.field(sourceField))).toBe('> - [X] done\n> - [ ] ');
   document.querySelector<HTMLButtonElement>('#undo')!.click(); expect(savedSource(view.state.field(sourceField))).toBe(nested.raw);
   document.querySelector<HTMLButtonElement>('#redo')!.click(); expect(savedSource(view.state.field(sourceField))).toBe('> - [X] done\n> - [ ] ');
+
+  const paragraph = fromSource('\uFEFFFirst paragraph.\r \nSecond paragraph.');
+  const blankLineStart = 'First paragraph.\n'.length;
+  view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: normalize(paragraph.raw) },
+    selection: { anchor: blankLineStart }, effects: restoreSource.of(paragraph) });
+  view.contentDOM.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, bubbles: true, cancelable: true }));
+  expect(view.state.doc.toString()).toBe('First paragraph.\n\n \nSecond paragraph.');
+  expect(view.state.selection.main.head).toBe(blankLineStart + 1);
+  expect(savedSource(view.state.field(sourceField))).toBe('\uFEFFFirst paragraph.\r\r\n \nSecond paragraph.');
+  view.contentDOM.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, bubbles: true, cancelable: true }));
+  expect(view.state.doc.toString()).toBe('First paragraph.\n\n\n \nSecond paragraph.');
+  expect(view.state.selection.main.head).toBe(blankLineStart + 2);
+  expect(savedSource(view.state.field(sourceField))).toBe('\uFEFFFirst paragraph.\r\r\n\n \nSecond paragraph.');
   view.destroy();
 });

@@ -66,6 +66,7 @@ it('maps flat-list patches across emoji bare CR EOF and selected mixed endings',
     ['\uFEFF😀\r- item', 9, 9, '\uFEFF😀\r- item\r- ', 12],
     ['\uFEFF😀\r\n- item\rTail', 9, 9, '\uFEFF😀\r\n- item\r- \rTail', 12],
     ['\uFEFF😀a\r\nb\rc\nEnd', 3, 7, '\uFEFF😀a\r\n\nEnd', 4],
+    ['First\rSecond\nThird', 5, 12, 'First\r\n\nThird', 6],
   ] as const) {
     create(original, from, to); const selection = view.state.selection;
     markdownReturn(view); expect(source()).toBe(expected); expect(view.state.selection.main.head).toBe(caret);
